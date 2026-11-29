@@ -49,6 +49,7 @@ When tackling Linked List problems, keep these core patterns in mind:
 * **Three Pointers (`prev`, `curr`, `next`):** The standard for reversing links in place.
 * **Mandatory Guard Clauses:** Defensive programming is critical. Always check for `!head` and/or `!head->next` at the very top of your function, especially before initializing advanced pointer setups (like `fast = head->next`) to prevent segmentation faults.
 * **Unified Loop Conditions:** When processing multiple lists or tracking a carry, combine conditions (e.g., `while(l1 || l2 || carry)`) to avoid redundant cleanup loops.
+* **Owning Classes (design problems):** if the class `new`s its own nodes, `= delete` the copy constructor and copy assignment. Keep link/unlink helpers to pointer rewiring only; put every heap and map side-effect (`delete`, `erase`) in one dedicated eviction/cleanup helper, so the hot path never allocates.
 
 ---
 
@@ -145,6 +146,18 @@ When tackling Linked List problems, keep these core patterns in mind:
     * **C++ Rule of 3/5:** Forgetting to explicitly delete copy and move semantics (e.g., `LRUCache(const LRUCache&) = delete;`) violates core C++ principles and can lead to memory corruption if the cache object is ever copied.
 * **Time & Space Complexity:** O(1) Time for both `get` and `put` / O(C) Space where C is the capacity.
 * **The Struggle & Insights:** Realized the absolute necessity of a doubly linked list, since removing a node from the middle of the list requires an O(1) operation. Adding generic `removeNode()` and `insertAtHead()` methods became remarkably easy by ensuring two dummy nodes (head and tail) are always present at a minimum, meaning we never insert anywhere else or deal with empty list edge cases.
+* **Re-solve (cold, 27 min, two runs): three lessons above came back missing.** The structure returned on its own: map + list + two dummies. The three bullets in *Gotcha* didn't, even though they were written down. Knowing a rule isn't the same as recalling it under the clock:
+    1. **The key again.** The first run failed because the node held only the value. Eviction starts at the *list* (`dummyTail_->prev`) and has to reach back into the *map*. The map goes key → node, so the reverse trip only works if the node carries its key. Rule: **any structure you evict from must be able to name its own map entry.**
+    2. **Rule of three again.** The class owns raw `new`ed nodes and has a destructor, yet nothing stopped a copy. `LRUCache b = a;` compiled, both objects pointed at the same nodes, and ASan reported a heap-use-after-free in the second destructor. LeetCode never copies the object, so the online judge can't catch this; only reading the class can. Two lines fix it: `= delete` the copy constructor and copy assignment. Once those (and the destructor) are user-declared, the compiler generates no move operations either, so a move fails to compile instead of silently shallow-copying.
+    3. **Unlink written twice**, once in move-to-front and once in evict, plus a `size_` counter duplicating `nodeMap_.size()` that every move-to-front did a pointless `--`/`++` on.
+* **The over-correction (measured).** The first "one helper" rewrite merged the steps the wrong way: `removeNode` unlinked **and** erased the map entry **and** `delete`d the node, so every hit rebuilt the node with `new` and re-inserted it into the map (which allocates its own hash node too). Still O(1) on paper, but on 2M operations at `-O2` an all-hit workload took **~97 ms vs ~17 ms** for the version below: 5–6× slower on the path a cache exists to make cheap. A hit should never touch the heap.
+* **The layering that fixed it (three helpers, each with one job):**
+    * **`removeNode(node)`: pointers only.** Rewire the two neighbours. No map, no `delete`.
+    * **`addToHead(node)`: pointers only.** The 4-link insert after the dummy head, for a node that already exists.
+    * **`evict()`: the only place that frees.** Take `dummyTail_->prev`, `removeNode` it, erase its `key` from the map, `delete` it. This is where both heap-touching steps live.
+    * **Then the public methods are just compositions:** a hit (in `get`, or `put` on an existing key) is `removeNode` + `addToHead` on the same node, and the map entry stays valid untouched. A new key is `new` → `evict()` if full → `addToHead` → map insert. Allocating before evicting is also the safer order: if `new` throws, nothing has been lost yet.
+    * Measured: ~64 ms (mostly misses) and ~17 ms (all hits), slightly ahead of the first solve (~67 / ~19 ms).
+* **Interview framing:** the cold target is this version with at most one self-caught bug, so dry-run the eviction step (capacity 2: put, put, get, put) before running. Saying "this class owns raw nodes, so copy is deleted" out loud is the senior signal. Next steps if the interviewer opens the door: `std::list` + `splice` (ownership for free), all `capacity` nodes allocated up front in a `vector` linked by index (no `new` after construction), `nodeMap_.reserve(capacity)`, and sharded locks for concurrency (even `get` mutates the list, so a reader–writer lock doesn't help).
 
 ### [9] Find the Duplicate Number
 
@@ -161,6 +174,49 @@ When tackling Linked List problems, keep these core patterns in mind:
     * Fast travels twice that: $2(L + X)$. It also travels $L + X + kC$ (where $k$ is the number of laps).
     * Equating them: $2(L + X) = L + X + kC \implies L + X = kC \implies L = kC - X$.
     * Conclusion: The distance from the head to the cycle start ($L$) is perfectly equal to the remaining distance from the intersection to the cycle start ($kC - X$). Moving two pointers at 1 step/time from the head and the intersection guarantees they collide exactly at the cycle entry (the duplicate number).
+* **Re-solve: the algebra above didn't survive three months.** Phase 1 came back on its own; phase 2 didn't. I needed the code and still couldn't say *why* the second walk lands on the duplicate. This is the version that clicked, with no algebra, traced on `[1,3,4,2,2]`:
+    * **Step 1: draw arrows `i → nums[i]`.** `0→1, 1→3, 3→2, 2→4, 4→2`:
+
+      ```
+      0 → 1 → 3 → 2 → 4
+                  ↑   │
+                  └───┘
+      ```
+
+      A **driveway** (0, 1, 3) leading onto a **track** (2 ⇄ 4). Index 0 is always on the driveway, since no value is 0, so nothing points back to it.
+    * **Step 2: why the track's entrance is the duplicate.** Every node has exactly **one** arrow in, because every value appears once, except the duplicate, which has **two** (`nums[3] = nums[4] = 2`). The entrance is the only node reached from both the driveway and the track, so it's the one with two arrows in.
+    * **Step 3: phase 1 gives one fact.** Slow 1 step, fast 2, both from 0:
+
+      | step | slow | fast |
+      | ---- | ---- | ---- |
+      | 0 | 0 | 0 |
+      | 1 | 1 | 3 |
+      | 2 | 3 | 4 |
+      | 3 | 2 | 4 |
+      | 4 | **4** | **4** ← meet |
+
+      Slow walked m = 4 steps, fast 8, and they stand on the same node. Fast's 4 extra steps were all on the track and brought it back to where it was, so **m is a whole number of laps**. Walk m steps from the meeting node and you're back on the meeting node.
+    * **Step 4: phase 2.** A from 0, B from the meeting node, both 1 step:
+
+      | step | A (from 0) | B (from 4) | |
+      | ---- | ---- | ---- | ---- |
+      | 0 | 0 | 4 | |
+      | 1 | 1 | 2 | |
+      | 2 | 3 | 4 | |
+      | 3 | **2** | **2** | ← first meeting = the duplicate |
+      | 4 | 4 | 4 | still together (never reached: the loop stops at step 3) |
+
+    * **Step 5: why they *must* meet, and why first at the entrance.** At step m they're guaranteed together: A walked slow's exact phase-1 path, so it's on the meeting node; B walked whole laps, so it's back on the meeting node. B doesn't stand still; it moves every step (4→2→4→2→4) and happens to be home at step 4. Now **walk backwards** from step m. If they share a node with **one** arrow in, both came from that single node, so they were together one step earlier too. The only node where they can have come from different places is the one with **two** arrows in: A from the driveway (3), B from the track (4). So going backwards they stay together until the entrance and split there; going forwards, **the first meeting is the entrance, the duplicate**.
+    * **The backward walk, traced (this is what made it click).** Start from the guaranteed meeting at step m = 4 and ask, one step at a time, "were they together one step earlier?":
+
+      | going back from | they share node | arrows into it | one step earlier | still together? |
+      | ---- | ---- | ---- | ---- | ---- |
+      | step 4 | 4 | **one** (from 2) | both must have been on 2 | ✅ yes → keep going back |
+      | step 3 | 2 | **two** (from 3 and from 4) | A on 3 (driveway), B on 4 (track) | ❌ **split here** |
+
+      Read it as: at step 4 they're together, so step 3 is "if they still meet, we're already in the cycle". Go back once more and they can only have come from different nodes, because only node 2 has two ways in. So step 3, on node 2, is the first time they're together. The rule in general: **keep stepping back from step m; while the shared node has one arrow in, they were together a step earlier too; the first node where they split is the node with two arrows in, the duplicate.** The forward loop `while (A != B)` just finds that same node by stopping at the first match.
+    * **The one line to remember:** *they're certain to be together at step m (whole laps), and they can only start being together where the driveway joins the track (the node with two arrows in).* The $L = kC - X$ equation is this same sentence in symbols.
+    * **Starting node:** `slow = fast = 0` (the index) or `= nums[0]` (one step in) both work, as long as **both phases start from the same node**: the start of the walk *is* the driveway's start.
 
 ### [10] Merge K Sorted Lists
 
