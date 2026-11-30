@@ -174,8 +174,8 @@ When tackling Linked List problems, keep these core patterns in mind:
     * Fast travels twice that: $2(L + X)$. It also travels $L + X + kC$ (where $k$ is the number of laps).
     * Equating them: $2(L + X) = L + X + kC \implies L + X = kC \implies L = kC - X$.
     * Conclusion: The distance from the head to the cycle start ($L$) is perfectly equal to the remaining distance from the intersection to the cycle start ($kC - X$). Moving two pointers at 1 step/time from the head and the intersection guarantees they collide exactly at the cycle entry (the duplicate number).
-* **Re-solve: the algebra above didn't survive three months.** Phase 1 came back on its own; phase 2 didn't. I needed the code and still couldn't say *why* the second walk lands on the duplicate. This is the version that clicked, with no algebra, traced on `[1,3,4,2,2]`:
-    * **Step 1: draw arrows `i → nums[i]`.** `0→1, 1→3, 3→2, 2→4, 4→2`:
+* **Re-solve: the algebra above didn't survive three months.** Phase 1 came back on its own; phase 2 didn't. I needed the code and still couldn't say *why* the second walk is guaranteed to meet. What made it click was three questions, in this order, all traced on `[1,3,4,2,2]`:
+    * **The picture first: arrows `i → nums[i]`.** `0→1, 1→3, 3→2, 2→4, 4→2`:
 
       ```
       0 → 1 → 3 → 2 → 4
@@ -183,40 +183,43 @@ When tackling Linked List problems, keep these core patterns in mind:
                   └───┘
       ```
 
-      A **driveway** (0, 1, 3) leading onto a **track** (2 ⇄ 4). Index 0 is always on the driveway, since no value is 0, so nothing points back to it.
-    * **Step 2: why the track's entrance is the duplicate.** Every node has exactly **one** arrow in, because every value appears once, except the duplicate, which has **two** (`nums[3] = nums[4] = 2`). The entrance is the only node reached from both the driveway and the track, so it's the one with two arrows in.
-    * **Step 3: phase 1 gives one fact.** Slow 1 step, fast 2, both from 0:
+      A **driveway** (0, 1, 3) leading onto a **track** (2 ⇄ 4). Index 0 is always on the driveway (no value is 0, so nothing points back to it). Every node has **one** arrow in, except the duplicate, which has **two** (`nums[3] = nums[4] = 2`). That makes the duplicate the track's entrance.
+    * **Q1: "How does phase 1's collision turn into a *guaranteed* collision in phase 2?"** Write slow's whole walk as one row, `p[t]` = the node after t steps from 0:
 
-      | step | slow | fast |
-      | ---- | ---- | ---- |
-      | 0 | 0 | 0 |
-      | 1 | 1 | 3 |
-      | 2 | 3 | 4 |
-      | 3 | 2 | 4 |
-      | 4 | **4** | **4** ← meet |
+      | t | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+      | ---- | ---- | ---- | ---- | ---- | ---- | ---- | ---- | ---- | ---- |
+      | p[t] | 0 | 1 | 3 | 2 | 4 | 2 | 4 | 2 | 4 |
 
-      Slow walked m = 4 steps, fast 8, and they stand on the same node. Fast's 4 extra steps were all on the track and brought it back to where it was, so **m is a whole number of laps**. Walk m steps from the meeting node and you're back on the meeting node.
-    * **Step 4: phase 2.** A from 0, B from the meeting node, both 1 step:
+      Every pointer in both loops lives on this row. Slow after t steps is `p[t]`; fast is `p[2t]` (same path, double speed). Phase 1 meets at m = 4: **`p[4] = p[8]`**. That's the only fact phase 1 establishes: on the track, a node equals the node **m columns to its right**.
 
-      | step | A (from 0) | B (from 4) | |
+      Phase 2 is **two copies of slow, m steps apart**. The pointer restarted at 0 is slow *replayed*: `p[t]`. The pointer left at the meeting node is slow *carrying on*: `p[m + t]`.
+
+      | t | restarted = p[t] | left behind = p[t + 4] | same? |
       | ---- | ---- | ---- | ---- |
       | 0 | 0 | 4 | |
       | 1 | 1 | 2 | |
       | 2 | 3 | 4 | |
-      | 3 | **2** | **2** | ← first meeting = the duplicate |
-      | 4 | 4 | 4 | still together (never reached: the loop stops at step 3) |
+      | 3 | **2** | **2** | ✅ |
 
-    * **Step 5: why they *must* meet, and why first at the entrance.** At step m they're guaranteed together: A walked slow's exact phase-1 path, so it's on the meeting node; B walked whole laps, so it's back on the meeting node. B doesn't stand still; it moves every step (4→2→4→2→4) and happens to be home at step 4. Now **walk backwards** from step m. If they share a node with **one** arrow in, both came from that single node, so they were together one step earlier too. The only node where they can have come from different places is the one with **two** arrows in: A from the driveway (3), B from the track (4). So going backwards they stay together until the entrance and split there; going forwards, **the first meeting is the entrance, the duplicate**.
-    * **The backward walk, traced (this is what made it click).** Start from the guaranteed meeting at step m = 4 and ask, one step at a time, "were they together one step earlier?":
+      **Why the wrong starting nodes never meet:** on the track both move one step at a time, so the gap between them never changes. They meet only if that gap is a whole number of laps. Start either pointer anywhere else and the gap is no longer m, so there's no reason for it to be whole laps. The only pair that keeps the gap at exactly m is **the start of slow's walk and the end of it**.
+    * **Q2: "The restarted pointer reaches the meeting node after m steps, but how does the other one *also* arrive there?"** Because fast already walked those exact m steps in phase 1. Fast covered 2m nodes; split its route in half:
+
+      | fast's route | nodes | from → to |
+      | ---- | ---- | ---- |
+      | first half (m nodes) | 0 → 1 → 3 → 2 → 4 | start → meeting node (slow's route) |
+      | second half (m nodes) | 4 → 2 → 4 → 2 → 4 | meeting node → **meeting node** |
+
+      So phase 1 also proved that **m steps from the meeting node is a round trip** ("m is whole laps"). In phase 2 the pointer left at the meeting node, now moving one node per step, **re-walks fast's second half exactly** and is back on the meeting node at step m. The restarted pointer re-walks slow's route and is there too. **Same node at step m.**
+    * **Q3: "Fine, they're together at step m, so why is the *first* meeting the duplicate?"** Walk backwards from step m, asking "were they together one step earlier?":
 
       | going back from | they share node | arrows into it | one step earlier | still together? |
       | ---- | ---- | ---- | ---- | ---- |
-      | step 4 | 4 | **one** (from 2) | both must have been on 2 | ✅ yes → keep going back |
-      | step 3 | 2 | **two** (from 3 and from 4) | A on 3 (driveway), B on 4 (track) | ❌ **split here** |
+      | step 4 | 4 | **one** (from 2) | both must have been on 2 | ✅ keep going back |
+      | step 3 | 2 | **two** (from 3 and from 4) | one on 3 (driveway), one on 4 (track) | ❌ **split here** |
 
-      Read it as: at step 4 they're together, so step 3 is "if they still meet, we're already in the cycle". Go back once more and they can only have come from different nodes, because only node 2 has two ways in. So step 3, on node 2, is the first time they're together. The rule in general: **keep stepping back from step m; while the shared node has one arrow in, they were together a step earlier too; the first node where they split is the node with two arrows in, the duplicate.** The forward loop `while (A != B)` just finds that same node by stopping at the first match.
-    * **The one line to remember:** *they're certain to be together at step m (whole laps), and they can only start being together where the driveway joins the track (the node with two arrows in).* The $L = kC - X$ equation is this same sentence in symbols.
-    * **Starting node:** `slow = fast = 0` (the index) or `= nums[0]` (one step in) both work, as long as **both phases start from the same node**: the start of the walk *is* the driveway's start.
+      While the shared node has one arrow in, they were together a step earlier too. The first node where they can split is the one with two arrows in: the duplicate. The forward loop `while (slow != fast)` finds that same node by stopping at the first match.
+    * **The whole chain in one line:** phase 1 meets at step m → fast's second half shows m steps from the meeting node is a round trip → in phase 2 the restarted pointer (slow replayed) and the left-behind one (fast's second half re-walked) are both on the meeting node at step m → walking back, they stay together until the node with two arrows in → the first meeting is the duplicate. The $L = kC - X$ equation is this chain in symbols.
+    * **Starting node:** `slow = fast = 0` (the index) or `= nums[0]` (one step in) both work, as long as **both phases start from the same node**: that node *is* `p[0]`.
 
 ### [10] Merge K Sorted Lists
 
