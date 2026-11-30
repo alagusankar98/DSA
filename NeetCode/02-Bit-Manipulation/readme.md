@@ -41,10 +41,12 @@ When tackling Bit Manipulation problems, keep these core patterns in mind:
 * **The Core Pattern:** Cumulative XOR.
 * **The "Gotcha":** Understanding the initial state. You must initialize your tracking variable to `0`. If you initialize it to anything else (or initialize it to the first element but accidentally include the first element in the loop again), the math collapses.
 * **Time & Space Complexity:** O(N) Time / O(1) Space.
-* **The Struggle & Insights:** Visualizing why an initial value of `0` works was the hardest part. The breakthrough is combining two core properties: 
+* **The Struggle & Insights:** Visualizing why an initial value of `0` works was the hardest part. The breakthrough is combining three core properties (all in §1 *Key XOR Properties*):
     1. `x ^ x = 0` (Duplicates cancel out completely).
     2. `x ^ 0 = x` (XORing any number with `0` leaves the number unchanged).
-    Because XOR is commutative, the array's order does not matter. All the duplicate pairs annihilate each other into `0`. The running total eventually becomes `0 ^ single_number`, which perfectly isolates and returns the `single_number`.
+    3. **Commutative and associative:** `a ^ b = b ^ a` and `(a ^ b) ^ c = a ^ (b ^ c)`, so the order **and** the grouping of the fold don't matter. This is the property that lets the twins cancel even when they are far apart in the array: `[4, 1, 2, 1, 2]` folds as `4 ^ 1 ^ 2 ^ 1 ^ 2`, which can be regrouped as `4 ^ (1 ^ 1) ^ (2 ^ 2) = 4 ^ 0 ^ 0 = 4`. Without it, properties 1 and 2 only work for adjacent pairs.
+    All the duplicate pairs annihilate each other into `0`. The running total eventually becomes `0 ^ single_number`, which perfectly isolates and returns the `single_number`.
+* **Re-solve (cold, 3 min, clean):** came back immediately from properties 1 and 2. Property 3 was used without being named; say all three in an interview, because the regrouping is the actual proof.
 
 ### [2] Number of 1 Bits (Hamming Weight)
 
