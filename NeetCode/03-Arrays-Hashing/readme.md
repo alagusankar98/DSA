@@ -123,6 +123,20 @@ When tackling Arrays & Hashing problems, keep these patterns in mind:
     * Identified that sorting strings is suboptimal and pivoted to frequency arrays. Since C++ doesn't natively hash `std::array`, writing a custom hash struct was necessary.
     * The custom hash loop setup: Start with a prime base (e.g., 17), multiply by another prime (31), and add the value. 
     * Realized the importance of using range-based for loops (`for (char c : s)`) over standard indexed loops for cleaner, less error-prone iteration when you only need the values.
+* **Re-solve (Dec 2026): the precedence bug, measured.** The gotcha above was written down, yet the committed first solve still shipped `hashValue *= 31 + val`. The re-solve fixed it, and a 200,000-word benchmark shows what the bug cost:
+
+    | Letters used | Distinct keys | Distinct hashes: `h = h * 31 + v` / `h *= 31 + v` | Time |
+    | ---- | ---- | ---- | ---- |
+    | a–c | 436 | 436 / 99 | ~7 vs ~9.5 ms |
+    | a–z | 136,358 | 136,358 / **140** | **~38 vs ~4,270 ms (~110×)** |
+
+    * **Why it collapses:** `h *= 31 + v` makes the hash `17 · Π(31 + countᵢ)`, a product of the slots. Two things break it:
+        * **Order-blind:** multiplication commutes, so `[2,1,…]` ("aab") and `[1,2,…]` ("abb") hash the same.
+        * **Zero-filled low bits:** every odd count makes `31 + v` even, and each factor of 2 shifts a zero into the low bits. Mod 2⁶⁴, the product sinks toward a handful of values.
+    * **Why the answers were still right:** the map falls back to `==` on the keys, so collisions never merge two groups. They only chain every key into a few buckets, so each lookup walks a long list and the whole thing degrades toward O(n²). **A bad hash is a performance bug, not a correctness bug, so tests won't catch it. Only a benchmark will.**
+    * **The misconception it planted:** remembering the buggy line, I came back believing the hash had to be *order-unaware*. It's the opposite. The count array is already the order-free (canonical) form of the word, because counting threw away the letter order. The hash must respect **position**: slot 0 is always 'a'. Use `h = h * 31 + v`, multiply then add.
+    * **The no-hasher fallback under time pressure:** use the sorted string as the key, in `unordered_map<string, vector<string>>`. `std::hash<std::string>` already exists. It costs O(K log K) per word instead of O(K), but there's no struct to get wrong.
+    * **Repeated mistake:** `for (const auto& [_, v] : map)` then `std::move(v)` silently **copies**, exactly the move-vs-`const` gotcha above. Bind with `auto&` when you mean to move out.
 
 ### [5] Top K Frequent Elements
 
@@ -138,7 +152,7 @@ When tackling Arrays & Hashing problems, keep these patterns in mind:
     * **Max vs Min Heap Defaults:** By default, `std::priority_queue` uses `std::less`, which actually creates a **Max Heap** (largest element has highest priority). To create a Min Heap, you must explicitly use `std::greater`.
     * **Template Instantiation:** When providing a custom comparator to the template parameters, pass the *type* without parentheses: `std::priority_queue<T, vector<T>, std::greater<T>>`, NOT `std::greater<T>()`.
     * **Push vs. Emplace:** Use `.emplace(freq, num)` instead of `.push({freq, num})`. `.emplace()` constructs the object directly inside the underlying container, avoiding redundant stack allocations and copies.
-    * **No `.reserve()`:** Even though `std::priority_queue` is backed by a `std::vector`, it does *not* expose a `.reserve()` method. You cannot pre-allocate its capacity.
+    * **No `.reserve()`:** Even though `std::priority_queue` is backed by a `std::vector`, it does *not* expose a `.reserve()` method. **But you can pre-allocate (corrected Dec 2026):** reserve a `std::vector` and *move* it in through the constructor, as `std::priority_queue<P> h(std::less<P>{}, std::move(vec));`. The buffer and its capacity move with it; measured, capacity 1000 survives. The iterator constructor `h(vec.begin(), vec.end())` **copies the elements** into a fresh vector, so the capacity is lost (measured 0). See the re-solve block below.
     * **Verbose Types:** Using `std::pair<int, int>` everywhere gets messy. Use a type alias like `using Pair = std::pair<int, int>;` to keep the template parameters and code clean.
 * **Time & Space Complexity:** 
     * Time: $O(N \log K)$ — $O(N)$ to build the frequency map, and inserting up to $N$ unique elements into a heap of max size $K$ takes $O(N \log K)$.
@@ -146,6 +160,22 @@ When tackling Arrays & Hashing problems, keep these patterns in mind:
 * **The Struggle & Insights:**
     * **Understanding Heaps:** Learned that a heap is essentially a tree conceptually, but mathematically mapped to a flat array/vector for incredible performance and cache locality. 
     * **Efficient Pruning:** Realized the power of actively pruning a Min Heap to size `k` during insertion. This guarantees that only the top `k` most frequent elements remain, significantly optimizing time compared to sorting all frequencies.
+* **Re-solve (Dec 2026): correct answers, regressed complexity.** Coded inside the box with no hints, but it pushed **every** distinct value into a max-heap and then popped k: O(m log m), worse than the first solve's O(m log k). Four mistakes:
+    1. **Push all, then pop k.** This is never the best of the three heap strategies. Measured on the heap part alone, with 864,703 distinct values:
+
+        | k | Min-heap capped at k | Heapify all, pop k | Push all, pop k |
+        | ---- | ---- | ---- | ---- |
+        | 10 | 6.7 ms | 6.5 ms | 13.6 ms |
+        | 1,000 | 20.3 ms | **7.0 ms** | 13.8 ms |
+        | 100,000 | 43.7 ms | **17.1 ms** | 26.3 ms |
+        | 800,000 | **18.9 ms** | 67.8 ms | 75.9 ms |
+
+        * **Heapify** (fill a vector, move it into the constructor): O(m + k log m). Building the heap in one go is linear over a contiguous array, so it wins for small and medium k, at O(m) memory.
+        * **Min-heap capped at k**: O(m log k) with **O(k) memory**. It wins when k ≈ m, and it's the only one that works on a stream.
+        * **Interview line:** capped min-heap for memory and streams, heapify when it all fits, bucket sort for O(n).
+    2. **The most vexing parse.** The first try was the right idea, `priority_queue<P> h(std::less<P>, std::move(vec))`, and it failed with `'std::move' is not a type`. `std::less<P>` is a *type*, so the compiler read the line as a **function declaration** named `h`. The fix is an object: `std::less<P>{}`, with braces. Another LLM "fixed" it by switching to the iterator constructor. That compiles, but it copies the elements and drops the reserved capacity, which defeated the point. **When a suggested fix silences an error, check that it still does what you meant.** Here, print the capacity.
+    3. **No `reserve` on the frequency map.** This was the biggest measured cost: of a ~50 ms gap on 2M elements, the heap strategy was ~7 ms and rehashing ~865k inserts was most of the rest.
+    4. An unused `n`, flagged by `-Wextra`.
 
 ### [6] Encode and Decode Strings
 

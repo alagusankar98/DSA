@@ -1,25 +1,23 @@
 Node* copyRandomList(Node* head) {
     Node dummyNode(-1);
-    Node* current = head;
     Node* newList = &dummyNode;
-    std::unordered_map<Node*, Node*> randomNodeMap;
+    std::unordered_map<Node*, Node*> nodeMap;
 
+    Node* current = head;
     while(current) {
-        Node* newNode = new Node(current->val);
-        randomNodeMap[current] = newNode;
-        newList->next = newNode;
+        newList->next = new Node(current->val);
+        nodeMap[current] = newList->next;
         newList = newList->next;
         current = current->next;
     }
 
     current = head;
     while(current) {
-        Node* oldRandomNode = current->random;
-        if(oldRandomNode) {
-            randomNodeMap[current]->random = randomNodeMap[oldRandomNode];
+        if(current->random) {
+            nodeMap[current]->random = nodeMap[current->random];
         }
         current = current->next;
     }
-
+    
     return dummyNode.next;
 }
