@@ -268,3 +268,26 @@ When tackling Arrays & Hashing problems, keep these patterns in mind:
 * **The Struggle & Insights:**
     * Initially blamed a failed large test case on a missing `.reserve()` optimization for the hash set, failing to realize the core logic was fundamentally $O(N^2)$.
     * **The Breakthrough:** Learned how a single $O(1)$ look-behind check (`num - 1`) can mathematically transform a nested loop from quadratic $O(N^2)$ time into linear $O(N)$ time by preventing redundant work.
+* **Re-solve (Dec 2026): the start check didn't come back.** I wrote the O(N²) version first, then needed this entry (hint step 2) to bring back `!set.contains(num - 1)`. Why it makes the whole thing linear, traced on `[100, 4, 200, 1, 3, 2]`:
+
+    | num | `num − 1` in the set? | What happens | Inner-loop steps |
+    | ---- | ---- | ---- | ---- |
+    | 100 | 99? no → **start** | count 100 | 0 |
+    | 4 | 3? **yes** → skip | middle of a run: someone else counts it | 0 |
+    | 200 | 199? no → **start** | count 200 | 0 |
+    | 1 | 0? no → **start** | walk 1 → 2 → 3 → 4 | 3 |
+    | 3 | 2? yes → skip | | 0 |
+    | 2 | 1? yes → skip | | 0 |
+
+    **Only the head of each chain walks the chain.** Everyone else knows they aren't the head, because someone stands right behind them. Each run is walked once, from its start, so the inner steps total = n − (number of runs) ≤ n. Without the check, 2, 3 and 4 each re-walk the tail of the same run: 3 + 2 + 1 steps here, and ~n²/2 on `[1..n]`.
+* **The `reserve` lesson, the right way round this time.** The first solve blamed a TLE on a missing `reserve` when the real cause was O(N²). The re-solve had the opposite case: the right algorithm, ~2× slower because of *how the set was built*. It used the range constructor, `std::unordered_set<int> s(nums.begin(), nums.end())`, where the first solve did `reserve(nums.size())` and then inserted. Measured on 1M distinct ints:
+
+    | Building the set | Hash calls | Final buckets | Time |
+    | ---- | ---- | ---- | ---- |
+    | Range constructor | 3,444,481 | 1,447,153 | ~60 ms |
+    | `reserve(n)` + insert | 1,999,999 | 1,056,323 | ~24 ms |
+
+    * **Why the range constructor doesn't pre-size:** in libstdc++ (`bits/hashtable.h`, GCC 11), the **unique-keys** range constructor just inserts one by one. The **multi-keys** one (`unordered_multiset`) measures the range and allocates once. A set **drops duplicates**, so the range's length is only an upper bound on the final size. With 1M copies of one value, pre-sizing would allocate ~1M buckets for a single element, so the library chose "maybe rehash a few times" over "maybe over-allocate badly". The extra ~1.44M hash calls are those rehashes: each growth re-buckets every element, and `int` hashes aren't cached, so they're recomputed.
+    * **When you know there are few duplicates,** tell the library: `reserve(n)` then insert, or pass the size as a bucket hint, `std::unordered_set<int> s(nums.begin(), nums.end(), nums.size());`.
+    * **A `std::vector` copy doesn't have this problem.** `std::vector<int> c(v)` and `c(v.begin(), v.end())` each allocate **once** (measured). A vector keeps every element, so the count is exact, and random-access iterators measure the range in O(1). Only **input** iterators (e.g. `istream_iterator`, which can't be counted ahead) force a vector to grow by doubling: 21 allocations for 1M elements.
+    * **Rule of thumb:** a range constructor pre-sizes when it can measure the range cheaply **and** the count is exact. That's not the case for sets and maps from vectors (duplicates may drop), nor for anything built from input iterators.
