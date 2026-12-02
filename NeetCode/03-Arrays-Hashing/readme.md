@@ -190,6 +190,40 @@ When tackling Arrays & Hashing problems, keep these patterns in mind:
 * **The Struggle & Insights:**
     * **First Pass Inefficiencies:** Initially used `std::string::find()`, `std::stoull()`, and `std::string::substr()`. While logically correct, it created multiple unnecessary string copies and heap allocations.
     * **Pointer Arithmetic Elegance:** Refactored the solution to use direct pointer manipulation (`.data()`), `from_chars`, and `vector::emplace_back(ptr, len)`. This approach works directly with memory, bypassing all temporary string constructions and bringing the runtime extremely close to the metal.
+* **Re-solve (Dec 2026): where the delimiter goes.** The first re-solve wrote `len + payload + '#'`, with the delimiter *after* the payload. Any string starting with a digit then merges into the length: `["4abc"]` → `44abc#`, `from_chars` reads **44**, and `string(ptr, 44)` reads past the buffer (ASan: `READ of size 44`). The `#` must sit **between** the length and the payload (`4#4abc`). `from_chars` stops on it because it isn't a digit, and the payload is then **counted, never scanned**, so it may contain digits, `#` or any byte. The next day's revisit passed first run.
+* **Malformed input (interview follow-up).** Decoding trusts the length and ignores `from_chars`'s error code. That's fine *only* because decode sees nothing but this encoder's output, so **state that assumption out loud**. The follow-up is "what if the string is corrupted?" Before using `length`, check:
+    * `ec == std::errc{}`: digits were actually found;
+    * `ptr < end && *ptr == '#'`: the delimiter is really there;
+    * `length <= end - (ptr + 1)`: the payload fits in what's left.
+
+    Without the last check, `std::string(current, length)` reads past the buffer: the same out-of-bounds read as the delimiter bug above.
+* **The systems follow-up: why text digits at all?** The same idea at byte level, for `["hi", "abc"]`:
+    * **Text scheme (this solution):** the length is written as digit *characters*, and `#` marks where they end, because the digit count varies (1, 2 or 3 digits):
+
+        ```
+        '2' '#' 'h' 'i' '3' '#' 'a' 'b' 'c'
+        ```
+
+        Decoding means parsing: `from_chars` loops over characters to turn `'1' '9' '9'` into 199.
+    * **Binary scheme:** the length is the raw bytes of a `uint32_t`, **always exactly 4 bytes** (hex, little-endian):
+
+        ```
+        02 00 00 00  'h' 'i'  03 00 00 00  'a' 'b' 'c'
+        └─ length 2 ┘        └─ length 3 ┘
+        ```
+
+        Decoding: `memcpy` the next 4 bytes into a `uint32_t` (that *is* the length, nothing to parse), take that many bytes, repeat. No delimiter is needed, because the header always ends at +4.
+
+    | | Text `len#` | Binary 4-byte prefix |
+    | ---- | ---- | ---- |
+    | Header size | varies (2–4 bytes here) | always 4 |
+    | Finding the header's end | scan for `#` | always +4 |
+    | Getting the number | parse digits (`from_chars`) | one `memcpy` |
+    | Payload may contain anything? | yes (counted, not scanned) | yes (counted, not scanned) |
+
+    * **The same thing in hardware:** a **CAN** frame's header carries a **DLC** (data length code), and the receiver reads it and counts the data bytes, never searching for an end marker. A UART packet framed as `[len][payload][crc]` works the same way. This is **length-prefixed framing**. **TLV** (Type-Length-Value) adds a type field in front of the length, and many real protocols lay out their fields this way. The `#` scheme is length-prefixed framing with the length written as human-readable digits.
+    * **Interview line:** "In a real protocol I'd use a fixed-width binary length, the way CAN uses DLC." Expect one follow-up: **endianness**. If sender and receiver are different machines, agree on a byte order (e.g. little-endian, or network byte order). Escaping a delimiter inside the payload is the other alternative, and it's slower, because every byte must be scanned.
+    * For LeetCode, the text version is the expected answer. This is talking material, not a required change.
 
 ### [7] Product of Array Except Self
 
