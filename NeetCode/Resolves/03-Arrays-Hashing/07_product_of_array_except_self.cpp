@@ -13,5 +13,6 @@ std::vector<int> productExceptSelf(const std::vector<int>& nums) {
         resultVector[i] *= product;
         product *= nums[i];
     }
+
     return resultVector;
 }
