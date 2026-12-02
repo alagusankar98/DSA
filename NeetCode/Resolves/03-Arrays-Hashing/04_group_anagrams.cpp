@@ -1,27 +1,30 @@
-struct customHasher {
-    std::size_t operator() (const std::array<uint16_t, 26>& val) const {
-        std::size_t count = 17;
-        for(const uint16_t v : val) {
-            count  = (count * 31) + v;
+struct customHash {
+    std::size_t operator() (const std::array<uint16_t, 26> frequency) const {
+        std::size_t hashVal = 17;
+        for(const auto val : frequency) {
+            hashVal = (hashVal * 13) + val;
         }
-        return count;
+        return hashVal;
     }
 };
-std::vector<std::vector<std::string>> groupAnagrams(const std::vector<std::string>& strs) {
-    std::unordered_map<std::array<uint16_t, 26>, std::vector<std::string>, customHasher> stringMap;
+std::vector<std::vector<std::string>> groupAnagrams(std::vector<std::string>& strs) {
+    using letterCount = std::array<uint16_t, 26>;
+    std::unordered_map<letterCount, std::vector<std::string>, customHash> anagramMap;
+    anagramMap.reserve(strs.size());
 
     for(const auto& str : strs) {
-        std::array<uint16_t, 26> count {};
+        letterCount current{};
         for(const char c : str) {
-            count[c - 'a']++;
+            current[c - 'a']++;
         }
-        stringMap[count].push_back(str);
+        anagramMap[current].emplace_back(str);
     }
 
     std::vector<std::vector<std::string>> resultVector;
-    resultVector.reserve(stringMap.size());
-    for(const auto& [_, strVec] : stringMap) {
-        resultVector.push_back(std::move(strVec));
+    resultVector.reserve(anagramMap.size());
+    for(auto& [_, anagramVector] : anagramMap) {
+        resultVector.push_back(std::move(anagramVector));
     }
+
     return resultVector;
 }
