@@ -8,19 +8,13 @@ std::vector<int> topKFrequent(const std::vector<int>& nums, int k) {
 
     using frequencyNumPair = std::pair<int, int>;
     std::vector<frequencyNumPair> vec;
-    vec.reserve(k);
+    vec.reserve(frequencyMap.size());
     std::priority_queue<frequencyNumPair, std::vector<frequencyNumPair>, std::greater<frequencyNumPair>> minHeap(std::greater<frequencyNumPair>{}, std::move(vec));
 
     for(const auto& [num, frequency] : frequencyMap) {
-        // if(minHeap.empty()) {
-        //     minHeap.emplace(frequency, num);
-        // } else if(minHeap.size() >= k && (minHeap.top().first < frequency)) {
-        //     minHeap.pop();
-        //     minHeap.emplace(frequency, num);
-        // }
-        if(minHeap.size() < k) {
+        if(static_cast<int>(minHeap.size()) < k) {
             minHeap.emplace(frequency, num);
-        } else if(minHeap.top().first < frequency) {
+        } else if (frequency > minHeap.top().first) {
             minHeap.pop();
             minHeap.emplace(frequency, num);
         }
@@ -28,9 +22,8 @@ std::vector<int> topKFrequent(const std::vector<int>& nums, int k) {
 
     std::vector<int> resultVector;
     resultVector.reserve(k);
-    while(!minHeap.empty()){
-        resultVector.push_back(minHeap.top().second);
-        minHeap.pop();
+    while(!minHeap.empty()) {
+        resultVector.push_back(minHeap.top().second); minHeap.pop();
     }
 
     return resultVector;
