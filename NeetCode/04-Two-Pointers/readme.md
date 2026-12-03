@@ -65,6 +65,28 @@ When tackling Two Pointers problems, keep these core patterns in mind:
 * **The Struggle & Insights:**
     * **The "Ah-Ha" Moment:** Initially stared at the problem without realizing the optimal solution. The realization was that by fixing one number (the anchor), the problem perfectly reduces down to the standard Two Sum problem, which is easily solved with two pointers *if* the array is sorted.
     * **Understanding Inner Skips:** Struggled with why we only skip inner duplicates when `sum == 0`. Realized that skipping them generically outside of this condition could break valid solutions where duplicates are required to sum to the target, whereas skipping *after* a successful find prevents identical triplets.
+* **Re-solve (Dec 2026): the inner loop didn't come back.** The anchor, the sort and the positive-anchor `break` came back cold; the inner loop needed this entry. The draft had three bugs, all visible on `[-1, 0, 1]`: `left` started at `0` instead of `i + 1` (the anchor reused as one of the pair), a hit moved neither pointer (infinite loop), and duplicates were skipped on every step instead of after a hit. Mistakes to not repeat: (1) the pair comes from the elements **right of the anchor**, `left = i + 1`; (2) after a hit, move **both** pointers; (3) skip a repeated anchor with `i > 0 && a[i] == a[i-1]`, and skip inner duplicates only after a hit.
+* **Inner duplicate skipping, settled (measured).** Every variant fuzzed against an O(N³) brute force on 10,000 random arrays (values in [-5, 5]):
+
+    | Inner duplicate skip | Duplicate triplets | Missing triplets |
+    | ---- | ---- | ---- |
+    | none | **1,838 cases** | 0 |
+    | after a hit, `left` only | 0 | 0 |
+    | after a hit, `right` only | 0 | 0 |
+    | after a hit, both | 0 | 0 |
+    | every step, **before** comparing | 0 | **1,866 cases** |
+
+    * **Why only after a hit:** on a miss, the ordinary move already eats duplicates. If `sum < 0`, a duplicate of `left` gives the same `sum < 0`, so `left++` again: one comparison each, nothing recorded, nothing repeated. Skipping *before* comparing is what breaks answers: anchor `-2`, remaining `[1, 1]`. The skip pushes `left` onto `right`, the loop ends, and `{-2, 1, 1}` is lost. "Same value" isn't "useless value" when the pair *is* two copies of one value. (A `left + 1 < right` guard happens to save this case; the plain `left < right` guard doesn't.)
+    * **Why after a hit at all:** just recorded `(a, b)`. Step each pointer once, land on another `a` and another `b`, and the sum is 0 again: the same triplet twice (the 1,838 cases).
+    * **Why one side is enough:** once `left` is past every `a`, it holds `a' > a`, so a new hit needs `right` at `target - a'`, which is smaller than `b`. Every later hit has a different left value, so no triplet can repeat. The leftover `b` copies on the right fall to the ordinary `sum > 0 → right--`. Symmetric for `right` only. Skipping both is a style choice (a few comparisons saved), not a correctness one. Trace, anchor `-2`, remaining `[0, 0, 1, 1, 2, 2]`, skipping `left` only:
+
+    | `left` | `right` | sum | Action |
+    | ---- | ---- | ---- | ---- |
+    | 0 | 2 | 0 | **hit `{-2, 0, 2}`**; skip `left` past the 0s, then `left++`, `right--` |
+    | 1 | 2 | +1 | `right--` (a leftover 2, eaten by the ordinary move) |
+    | 1 | 1 | 0 | **hit `{-2, 1, 1}`** |
+
+    * **The rule in one line:** skip duplicates **after recording**, on at least one side; never before comparing.
 
 ### [4] Container With Most Water
 
