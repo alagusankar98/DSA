@@ -21,9 +21,9 @@
 * `NeetCode/08-Trees/README.md` Serialize/Deserialize: `new`-ed nodes the caller must free, and how `unique_ptr` children would make that automatic.
 
 **Already seen in C++:** none in this track yet. **But outside this repo** I already wrote RAII lock guards in a
-C++ gRPC distributed-file-system project (`ScopedFileLock`, `ScopedAsyncLock`: release a lock in the destructor
-so a client dying mid-transfer can't deadlock a file). `ScopedFileLock` was audited against the two traps below and a
-copy in §3 `[2]`: it failed both the ownership test and the copy test.
+C++ gRPC distributed-file-system project (guards that release a lock in the destructor, so a client dying
+mid-transfer can't deadlock a file). Its file-lock guard was audited against the two traps below and a copy in
+§3 `[2]` (using a re-created version, not the original code): it failed both the ownership test and the copy test.
 
 **Anchor for stage 1:** my own cleanup problem from a C project. A mutex was
 locked and a key added, then 10 failure paths each needed a different mix of cleanups, handled with a pile of
@@ -38,7 +38,9 @@ commit/dismiss step (the same idea as `unique_ptr::release()`).
 * **Waiting for a held key without deadlocking:** the waiter must give the mutex back while it sleeps
   (`std::condition_variable::wait`, with `wait_for` as a timeout so a crashed holder can't hang it). → Concurrency.
 * **Re-entrant acquire:** if the same owner may acquire twice, release has to count (like `std::recursive_mutex`),
-  or the second acquire should fail loudly. Seen in §3 `[2]`; the fix is in the `ScopedFileLock` rewrite.
+  or the second acquire should fail loudly. Seen in §3 `[2]`; the fix is in the file-lock rewrite (`07`).
+* **Lease expiry:** a lock held across two requests leaks if the client dies in between. Fix: an expiring lease
+  (renewed while working) or a per-session owner. → Concurrency.
 
 **Sources:** learncpp.com (main text) · cppreference (exact rules) · CppCon "Back to Basics" talks (tired blocks) · an LLM as quizmaster, with every claim checked by an experiment.
 
@@ -153,7 +155,7 @@ but it isn't the rule itself. Three cases:
    destructor, copy or move** of its own: the **Rule of Zero**. The generated ones are correct by construction:
    * destruction runs in reverse declaration order on every path, including a half-built object;
    * copy/move follow the members: one non-copyable member (`lock_guard`, `unique_ptr`) makes the outer class
-     non-copyable, and the compiler enforces it. `ScopedFileLock` needed me to remember that, and I didn't (`02`).
+     non-copyable, and the compiler enforces it. My old file-lock guard needed me to remember that, and I didn't (`02`).
    The outer class isn't really "a bigger RAII object" with cleanup code of its own. It's an ordinary class
    whose cleanup is entirely its members'.
 3. **Write your own single-resource owner only when the standard has none.** Usually it does:
@@ -335,40 +337,52 @@ the function is *for*, not only against what the code does.**
 **Lesson:** the two traps are one idea seen twice. **A guard must own exactly what it acquired, for exactly as
 long as it should**: not longer (the rolled-back success), not shorter (the half-built object that unlocks nothing).
 
-### [2] Audit: my old `ScopedFileLock` from the gRPC file service (`02_scoped_file_lock_audit.cpp`)
+### [2] Audit: my old file-lock guard from a gRPC file service (`02_scoped_file_lock_audit.cpp`)
 
-**The code:** `ScopedFileLock` stores a `ThreadSafeMap&` and a copy of the key; its constructor acquires
-**nothing**, and its destructor calls `map_.remove(key_)`. Acquiring is a separate `insert(key, clientId)` made
-by the caller. `insert` returns `true` if the key is new, **or if it's already held with the same value**;
-`get`, `insert` and `remove` each lock a `std::shared_mutex` for one map operation.
+**The code** (the file is a fresh re-creation of the design and its bugs, not the original project code; names
+below are the re-creation's): the guard `ReleaseOnExit` stores a `HolderTable&` and the resource name; it
+acquires **nothing**, and its destructor calls `table.drop(res)`. Acquiring is a separate `claim(res, client)`
+made earlier. `claim` returns `true` if the resource is free, **or if the same client already holds it**;
+`holder`, `claim` and `drop` each lock a `std::shared_mutex` for one table operation.
 
 **My prediction:** it "gets deadlocked waiting for a lock to be released."
 
-**What actually happened** (both classes compiled unchanged, ASan/UBSan, two scenarios):
+**What actually happened** (first on the original classes, then confirmed on the re-creation; ASan/UBSan, two scenarios):
 * **Nothing in these classes can deadlock.** Each method takes and drops the mutex inside one call; nothing holds
   it while waiting. Any waiting lives in the caller's loop, which is where a hang would have to come from.
 * **Bug 1: re-entrant acquire, unconditional release → two writers.** Client A acquires `f.txt` twice (both
-  `insert`s return `true`, since the value matches) and holds two guards. The inner guard dies and removes the
-  key while the outer one is still alive. Then client B's `insert` returns `1` and the holder becomes `'B'`
+  `claim`s return `true`, since the holder matches) and holds two guards. The inner guard dies and removes the
+  entry while the outer one is still alive. Then client B's `claim` returns `1` and the holder becomes `'B'`
   while A is still writing. The "same value → true" rule was probably meant to make retried requests idempotent,
   which is a good idea, but the release has to match it: a per-holder count, or a three-way acquire result
   (*new* / *already mine* / *someone else's*) where only the *new* guard ever removes.
 * **Bug 2: `std::move(guard)` silently copies.** The user-declared destructor suppresses the implicit move
-  constructor, but the implicit copy constructor is still generated. `ScopedFileLock b = std::move(a);` compiled,
-  made a copy, and **both** guards called `remove`. Harmless in the test (the second `remove` hit an empty
-  slot), but if another client acquired the key between the two destructors, the second `remove` would delete
+  constructor, but the implicit copy constructor is still generated. `ReleaseOnExit b = std::move(a);` compiled,
+  made a copy, and **both** guards called `drop`. Harmless in the test (the second `drop` hit an empty
+  slot), but if another client acquired the key between the two destructors, the second `drop` would delete
   *their* lock. `-Wall -Wextra`: **0 warnings**; only `-Wdeprecated-copy-dtor` reports it. Copy *assignment* was
   already deleted, but only because of the reference member. This is the Rule of 3/5, and the same bug as the
   Trie (`NeetCode/09-Tries/README.md` `[1]`) and the LRU Cache re-solve.
-* **Bug 3 (performance): `get()` takes an exclusive lock.** Its comment says "read lock", but `std::unique_lock` on
+* **Bug 3 (performance): the read path takes an exclusive lock.** A `std::unique_lock` / `lock_guard` on
   a `shared_mutex` is exclusive, so every reader blocks every other reader and the `shared_mutex` costs more than
   a plain mutex for no gain. Readers take `std::shared_lock`.
-* **Lifetime:** `map_` is a reference, so the guard must not outlive the map (§1.4). Fine if the map belongs to a
+* **Lifetime:** `table` is a reference, so the guard must not outlive the table (§1.4). Fine if the map belongs to a
   server object that outlives every request handler.
 * **What it got right:** with nothing acquired in the constructor, trap (a) can't happen, and the destructor does run
   on every exit, including exceptions. That's the original goal: a request that fails halfway can't leave a file
   locked, **as long as the handler actually unwinds**. A crashed or killed process runs no destructors, so a
   lock held for it needs a timeout or a lease expiry.
+
+**Correction (Dec 4, after re-reading my design notes):** acquiring outside the constructor was **forced by the
+protocol**, not an oversight. A client calls a lock RPC first, then a separate write RPC; the guard lives in the
+write handler and releases on every exit. No C++ object is alive between the two RPCs, so the table entry is
+the lock's only owner in between, and the write handler's guard **adopts** it (the `std::adopt_lock` idea:
+"already held; I take over releasing it"). That's a valid pattern, and the write handler did check the holder
+first. The bugs above still stand: adopting needs (1) the holder check and the registration done in one
+critical section, and (2) the release to wait for the **last** in-flight write of that file, because one
+client can have two writes going at once. And a client that crashes between the two RPCs leaks the lock
+forever, since nothing ties the entry's lifetime to anything that ends (a lease with an expiry, or a
+per-connection session object that releases its locks in its destructor, would).
 
 **Lesson:** the guard was **half of RAII**. With acquisition outside the constructor, it can't know whether it owns
 the key, so it releases unconditionally. **Acquire in the constructor, or the guard can't know what it owns. And

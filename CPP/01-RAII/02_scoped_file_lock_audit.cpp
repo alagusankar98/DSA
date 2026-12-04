@@ -1,73 +1,83 @@
-// [2] Audit of my old ScopedFileLock + ThreadSafeMap (gRPC file service), README §3 [2].
-// The two classes are MY ORIGINAL CODE, unchanged apart from the method bodies being inlined.
-// main() is THE ASSISTANT'S test harness: scenario 1 = same-client re-acquire, scenario 2 = std::move of a guard.
+// [2] Audit of my old file-lock guard from a gRPC file service, README §3 [2].
+// NOT the original project code: a fresh re-creation of the same design and the same three bugs, with new names
+// and structure (HolderTable = the resource -> holder table, ReleaseOnExit = the guard in the write handler).
+// The design: a lock RPC claims a resource for a client; the write RPC that follows creates a guard that
+// releases the claim on every exit. The guard acquires nothing itself.
 // Build: g++ -std=c++20 -Wall -Wextra -Wdeprecated-copy-dtor -g -fsanitize=address,undefined 02_scoped_file_lock_audit.cpp && ./a.out
 //
-// ACTUAL (Dec 3):
-//   warning: implicitly-declared 'ScopedFileLock::ScopedFileLock(const ScopedFileLock&)' is deprecated
+// ACTUAL (Dec 4, re-created version; same results as the original):
+//   warning: implicitly-declared 'ReleaseOnExit::ReleaseOnExit(const ReleaseOnExit&)' is deprecated
 //            (only with -Wdeprecated-copy-dtor; -Wall -Wextra alone print 0 warnings)
-//   A's 2nd acquire returned 1
-//   A's inner guard gone, outer still alive: holder of f.txt = ''
-//   B acquire while A still holds -> 1
-//                                            holder of f.txt = 'B'      <- two writers on one file
-//   g.txt holder after both guards died: ''                            <- the move was a copy: remove ran twice
+//   A's 2nd claim returned 1
+//   A's inner guard gone, outer still alive:   holder of f.txt = ''
+//   B claims while A still holds -> 1
+//                                              holder of f.txt = 'B'    <- two writers on one file
+//   g.txt holder after both guards died: ''                           <- the "move" was a copy: drop ran twice
 
 #include <cstdio>
-#include <mutex>
+#include <map>
+#include <optional>
 #include <shared_mutex>
+#include <mutex>
 #include <string>
-#include <unordered_map>
 #include <utility>
-// --- my original classes ---
-class ThreadSafeMap {
-    std::unordered_map<std::string, std::string> map_;
-    mutable std::shared_mutex map_mutex_;
+
+// The bug pattern, re-created: a table of "resource -> holder", and a guard that only releases.
+class HolderTable {
 public:
-    std::string get(const std::string& key) const {
-        std::unique_lock lock(map_mutex_);
-        auto it = map_.find(key);
-        return (it != map_.end()) ? it->second : "";
+    std::optional<std::string> holder(const std::string& res) const {
+        std::lock_guard g(mu_);                                  // bug 3: exclusive lock for a pure read
+        if (auto it = owners_.find(res); it != owners_.end()) return it->second;
+        return std::nullopt;
     }
-    bool insert(const std::string& key, const std::string& value) {
-        std::unique_lock lock(map_mutex_);
-        if (auto it = map_.find(key); it != map_.end()) return it->second == value;
-        map_.emplace(key, value);
-        return true;
+    bool claim(const std::string& res, const std::string& who) {
+        std::lock_guard g(mu_);
+        auto [it, fresh] = owners_.try_emplace(res, who);
+        return fresh || it->second == who;                       // same holder again -> "granted" (no count)
     }
-    void remove(const std::string& key) { std::unique_lock lock(map_mutex_); map_.erase(key); }
+    void drop(const std::string& res) {
+        std::lock_guard g(mu_);
+        owners_.erase(res);
+    }
+private:
+    mutable std::shared_mutex mu_;
+    std::map<std::string, std::string> owners_;
 };
-class ScopedFileLock {
-    ThreadSafeMap& map_;
-    std::string key_;
-public:
-    ScopedFileLock(ThreadSafeMap& map, const std::string& key) : map_(map), key_(key) {}
-    ~ScopedFileLock() { map_.remove(key_); }
+
+// Acquires nothing; releases unconditionally; copy constructor left to the compiler.
+struct ReleaseOnExit {
+    HolderTable& table;
+    std::string res;
+    ~ReleaseOnExit() { table.drop(res); }
 };
-// --- assistant test harness ---
-ThreadSafeMap locks;
-void show(const char* s) { std::printf("%-40s holder of f.txt = '%s'\n", s, locks.get("f.txt").c_str()); }
+
+// --- test harness ---
+HolderTable table;
+void show(const char* label) {
+    auto h = table.holder("f.txt");
+    std::printf("%-42s holder of f.txt = '%s'\n", label, h ? h->c_str() : "");
+}
 
 int main() {
-    // Scenario 1: client A acquires twice (insert returns true: same value)
-    bool ok1 = locks.insert("f.txt", "A");
-    ScopedFileLock g1(locks, "f.txt");
+    // Scenario 1: client A claims twice (both succeed), so A ends up with two guards.
+    table.claim("f.txt", "A");
+    ReleaseOnExit outer{table, "f.txt"};
     {
-        bool ok2 = locks.insert("f.txt", "A");
-        ScopedFileLock g2(locks, "f.txt");
-        std::printf("A's 2nd acquire returned %d\n", ok2);
+        bool again = table.claim("f.txt", "A");
+        ReleaseOnExit inner{table, "f.txt"};
+        std::printf("A's 2nd claim returned %d\n", again);
     }
     show("A's inner guard gone, outer still alive:");
-    bool okB = locks.insert("f.txt", "B");
-    std::printf("B acquire while A still holds -> %d\n", okB);
+    std::printf("B claims while A still holds -> %d\n", table.claim("f.txt", "B"));
     show("");
-    (void)ok1;
 
-    // Scenario 2: a copy (or a 'move') of a guard
-    locks.remove("f.txt");
-    locks.insert("g.txt", "C");
+    // Scenario 2: "moving" a guard.
+    table.drop("f.txt");
+    table.claim("g.txt", "C");
     {
-        ScopedFileLock a(locks, "g.txt");
-        ScopedFileLock b = std::move(a);   // compiles? copies?
-    }
-    std::printf("g.txt holder after both guards died: '%s'\n", locks.get("g.txt").c_str());
+        ReleaseOnExit a{table, "g.txt"};
+        ReleaseOnExit b = std::move(a);   // no move constructor exists: this is a copy
+    }                                     // both run drop("g.txt")
+    auto g = table.holder("g.txt");
+    std::printf("g.txt holder after both guards died: '%s'\n", g ? g->c_str() : "");
 }
