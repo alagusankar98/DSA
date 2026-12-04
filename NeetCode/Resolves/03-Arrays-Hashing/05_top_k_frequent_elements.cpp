@@ -1,7 +1,6 @@
 std::vector<int> topKFrequent(const std::vector<int>& nums, int k) {
     std::unordered_map<int, int> frequencyMap;
     frequencyMap.reserve(nums.size());
-
     for(const int num : nums) {
         frequencyMap[num]++;
     }
@@ -14,17 +13,17 @@ std::vector<int> topKFrequent(const std::vector<int>& nums, int k) {
     for(const auto& [num, frequency] : frequencyMap) {
         if(static_cast<int>(minHeap.size()) < k) {
             minHeap.emplace(frequency, num);
-        } else if (frequency > minHeap.top().first) {
+        } else if(minHeap.top().first < frequency) {
             minHeap.pop();
             minHeap.emplace(frequency, num);
         }
     }
 
     std::vector<int> resultVector;
-    resultVector.reserve(k);
-    while(!minHeap.empty()) {
-        resultVector.push_back(minHeap.top().second); minHeap.pop();
+    resultVector.reserve(minHeap.size());
+    while(!minHeap.empty()){
+        resultVector.push_back(minHeap.top().second);
+        minHeap.pop();
     }
-
     return resultVector;
 }

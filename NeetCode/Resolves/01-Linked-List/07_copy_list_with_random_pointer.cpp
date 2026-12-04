@@ -1,7 +1,7 @@
 Node* copyRandomList(Node* head) {
+    std::unordered_map<Node*, Node*> nodeMap;
     Node dummyNode(-1);
     Node* newList = &dummyNode;
-    std::unordered_map<Node*, Node*> nodeMap;
 
     Node* current = head;
     while(current) {
@@ -18,6 +18,6 @@ Node* copyRandomList(Node* head) {
         }
         current = current->next;
     }
-    
+
     return dummyNode.next;
 }
