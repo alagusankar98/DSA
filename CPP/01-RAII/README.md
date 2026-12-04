@@ -129,6 +129,107 @@ So validity is **designed, not checked**: the guard holds the mutex for its whol
 the set), only the guard erases a key it owns, and the guard is a local whose lifetime nests inside the set's. If
 that nesting can't be guaranteed, store the copy.
 
+### 1.5 What RAII really means: no resource is ever without an owner
+
+**My first take was destructor-only:** "RAII = put the cleanup in a destructor." It missed the other half. A
+destructor runs only for a finished object (§1.2, `03`), so if a constructor acquires raw resources and then fails
+partway, those resources belong to an object that never existed, and **they leak**. The name says it: Resource
+Acquisition **Is** Initialization. Acquiring a resource and creating the object that owns it are the same event.
+
+**The exact rule:** *every resource gets an owner (an object whose destructor releases it) the moment it is
+acquired.* My next guess, "acquire in a member's constructor, never in the body", is the usual way to get there,
+but it isn't the rule itself. Three cases:
+
+| Code | Safe? | Why |
+| --- | --- | --- |
+| `lock_guard(mutex& m) : m_(m) { m.lock(); }` | yes | acquiring in the body is fine when it is the **only** thing the class does: if `lock()` throws, nothing was acquired; if it succeeds, the constructor finishes and the destructor is guaranteed |
+| `Log(path) { f_.reset(fopen(path, "w")); work(); }`, where `f_` is a `unique_ptr<FILE, …>` member | yes | `f_` is a finished member (empty) before the body runs; once `reset` hands it the `FILE*`, a throw from `work()` still destroys `f_`, which closes the file |
+| `Session() { m.lock(); f = fopen(...); connect(); }` | **no** | if `connect()` throws, the locked mutex and the open file are owned by `Session`, which never finished, so nobody releases them (trap (a)) |
+
+**The design that follows:**
+1. **A class that manages a raw resource manages exactly one.** It acquires in its constructor and releases in its
+   destructor (`lock_guard`, `unique_ptr`, a file wrapper, my key guard).
+2. **Every other class is built from those as members**, in the right declaration order, and declares **no
+   destructor, copy or move** of its own: the **Rule of Zero**. The generated ones are correct by construction:
+   * destruction runs in reverse declaration order on every path, including a half-built object;
+   * copy/move follow the members: one non-copyable member (`lock_guard`, `unique_ptr`) makes the outer class
+     non-copyable, and the compiler enforces it. `ScopedFileLock` needed me to remember that, and I didn't (`02`).
+   The outer class isn't really "a bigger RAII object" with cleanup code of its own. It's an ordinary class
+   whose cleanup is entirely its members'.
+3. **Write your own single-resource owner only when the standard has none.** Usually it does:
+
+| Resource | Owner |
+| --- | --- |
+| heap memory | `std::unique_ptr`, `std::vector`, `std::string` |
+| a mutex | `std::lock_guard`, `std::unique_lock`, `std::scoped_lock` |
+| a file | `std::fstream`, or `std::unique_ptr<FILE, …>` with `fclose` as the deleter |
+| a C handle (socket fd, OS handle) | `std::unique_ptr` with a custom deleter, or a small wrapper class |
+| a registry key that must roll back unless committed | none: my own guard, because it needs `commit()` |
+
+**Declaration order = dependency order: the compiler writes the C `goto` ladder for me.** In C the cleanup
+labels go in **reverse** order of acquisition, for two reasons: each failure path undoes only what was actually
+acquired, and something acquired later may depend on something acquired earlier. With members declared
+`lock_` → `file_` → `sock_`, C++ generates exactly that ladder:
+
+| Situation | What runs | C equivalent |
+| --- | --- | --- |
+| `sock_`'s constructor throws | `~file_`, then `~lock_` (`sock_` never existed) | `goto close_file;` |
+| `file_`'s constructor throws | `~lock_` only | `goto unlock;` |
+| normal end of life | `~Session` body (all members alive), then `sock_`, `file_`, `lock_` | falling through every label |
+
+Note these are the **members' own destructors**, called directly; `~Session()` never runs when its constructor
+failed. Why reverse is the *correct* order:
+* **The lock protects the others.** If the mutex guards a shared file, `file_`'s destructor flushes (a write)
+  and must run while the lock is still held. Declare `lock_` last instead and it is destroyed first: the
+  mutex unlocks, *then* the file flushes. An unprotected write, a data race, and no warning.
+* **Later members can refer to earlier ones.** A `BufferedWriter writer_{sock_};` that flushes in its
+  destructor must be declared **after** `sock_`. Declared before, it binds to a socket that isn't built yet
+  (UB), and at the end flushes into one that's already destroyed (a dangling reference).
+
+**Rule:** if B uses A, or A protects B, declare A before B. The order is chosen once, in the declarations,
+and the compiler applies it on every path: success, early return, or a throw halfway through a constructor.
+
+### 1.6 Copying an owner: the five special members and the Rule of 3 / 5 / 0
+
+**The five special members** (a normal constructor is *not* one of them):
+
+| # | Member | Signature | Runs when |
+| --- | --- | --- | --- |
+| 1 | destructor | `~T()` | the object dies |
+| 2 | copy constructor | `T(const T&)` | `T b = a;` (a **new** object made from an existing one) |
+| 3 | copy assignment | `T& operator=(const T&)` | `b = a;` (an **existing** object overwritten) |
+| 4 | move constructor | `T(T&&)` | `T b = std::move(a);` |
+| 5 | move assignment | `T& operator=(T&&)` | `b = std::move(a);` |
+
+* **Rule of 3** (C++98): if you write #1, you almost certainly need to decide #2 and #3.
+* **Rule of 5** (C++11): the same, with the two moves added.
+* **Rule of 0:** declare **none** of the five. Ordinary constructors, with initialiser lists and bodies, are
+  fine: `LockAndKey` in `05` has a constructor and none of the five. It works because every member already
+  manages its own resource (§1.5).
+
+**Why a generated copy breaks an owner.** The compiler generates the copy operations unasked whenever you don't
+declare them, and they copy **member by member**. For an owner that duplicates the **handle** (a pointer, a key
+string, a file descriptor), not the **resource**. Result: two objects that each believe they own one resource,
+and both release it. A destructor is the clue that a class owns something, which is exactly why the Rule of 3
+ties #1 to #2 and #3.
+
+| Resource | What the second release does |
+| --- | --- |
+| heap memory | a **double free** (the Trie, `NeetCode/09-Tries/README.md` `[1]`, and the LRU Cache re-solve) |
+| a registry key | erases a key that someone committed or now holds (`02`, and the trace in §3 `[5]`) |
+| a file descriptor | closes an fd number that another `open` may already have reused |
+
+**Three things a copy can mean; pick one on purpose:**
+1. **Meaningless → `= delete`** the copy constructor and copy assignment. Right for guards (`lock_guard`,
+   `unique_ptr`): a guard's whole job is "I am *the* one responsible."
+2. **Duplicate the resource → a deep copy.** `std::string` and `std::vector` allocate a second buffer, so each
+   copy owns its own.
+3. **Hand ownership over → a move.** The source gives its resource up and is left owning nothing (Smart
+   pointers / Move semantics, next topics).
+
+A class whose members are all non-copyable (`lock_guard`) is non-copyable automatically, with no code: the
+Rule of Zero passing the decision upwards.
+
 ## 2. Quick Reference
 
 *(Rules and a cheat sheet, filled in as I learn.)*
@@ -137,6 +238,12 @@ that nesting can't be guaranteed, store the copy.
 * Members: constructed in **declaration** order, destroyed in reverse. Declare the resource acquired first, first.
 * A `noexcept` function that throws → `std::terminate`. It is a promise, not a guard.
 * One resource per RAII member; don't call `lock()` raw in a constructor that can still throw. Use `std::lock_guard`.
+* **Every resource has an owner the moment it's acquired.** A class managing a raw resource manages exactly one;
+  every other class composes those as members and writes no destructor / copy / move (Rule of Zero).
+* Declare members in dependency order: if B uses A (or A protects B), A comes first, so B is destroyed first.
+* The five: destructor, copy ctor, copy `=`, move ctor, move `=`. Rule of 3/5: write #1 → decide the rest. Rule of 0:
+  declare none (constructors are fine). An owner's copy: `= delete`, a deep copy, or a move — never the default.
+* A guard undoes only what **it** did: keep `insert(k).second`, roll back only if inserted and not committed.
 * A guard undoes **only what it did**: check `insert`'s `bool`; roll back on failure with a `commit()` flag.
 * Never wait while holding the mutex the holder needs to release.
 * **A user-declared destructor** still leaves an implicit **copy constructor** (deprecated, but generated) and
@@ -148,6 +255,43 @@ that nesting can't be guaranteed, store the copy.
 ### My answer in 2–3 sentences
 
 *(Cold interview answers to the questions at the top, written only once I can say them without notes.)*
+
+**Q: What happens, and in what order, when an object is constructed and destroyed? What if a constructor throws?**
+*(Said nearly cold on Dec 4, after `03`; one correction folded in: see the note below.)*
+
+> Construction goes in three steps: base classes, then members **in declaration order** (the initialiser-list
+> order is ignored, `-Wreorder` warns), then the constructor body. The object counts as built only when the
+> body **finishes**. If anything throws on the way, everything that already finished is destroyed in reverse,
+> and nothing that didn't finish gets a destructor: not the member that threw, not the object itself.
+> Destruction of a finished object mirrors it: the destructor body first (every member still alive), then
+> members bottom to top, then bases.
+
+The whole rule in one picture (verified; `ctor`/`dtor` print the member's name, `c` can be told to throw):
+
+```cpp
+struct S {
+    M a, b, c;                                   // this line sets the order: a, b, c
+    S(bool cThrows) : c("c", cThrows), b("b"), a("a") { puts("S body"); }   // list order is ignored
+    ~S() { puts("~S body"); }
+};
+```
+
+| `S s(false);` then it goes out of scope | `S s(true);` (`c`'s constructor throws) |
+| --- | --- |
+| `ctor a` → `ctor b` → `ctor c` | `ctor a` → `ctor b` → `ctor c` (throws inside) |
+| `S body` (members are all built by now) | *(body never runs)* |
+| `~S body` (members still alive here) | *(no `~S`: `S` never finished)* |
+| `dtor c` → `dtor b` → `dtor a` | *(no `dtor c`: `c` never finished)* `dtor b` → `dtor a` |
+
+**The correction:** I first said "construction is over before the constructor body executes." That's true of
+the **members** only. The **object** is built only once the body completes: in `03` Part 2 the body threw
+after all three members were built, and `~Session2` still never ran.
+
+**Two consequences worth saying in an interview:**
+* A member left out of the initialiser list is still constructed in its declaration slot, by its default
+  constructor. The list picks *which constructor* a member gets, never *when* it runs.
+* Cleanup that must survive a failed constructor belongs in a **member's** destructor (a `lock_guard`, a
+  `unique_ptr`), never in the enclosing class's destructor, which won't run (§1.2).
 
 ---
 
@@ -229,6 +373,126 @@ by the caller. `insert` returns `true` if the key is new, **or if it's already h
 **Lesson:** the guard was **half of RAII**. With acquisition outside the constructor, it can't know whether it owns
 the key, so it releases unconditionally. **Acquire in the constructor, or the guard can't know what it owns. And
 copying an owner is a bug until you decide what a copy means.**
+
+### [3] What gets cleaned up when a constructor throws (`03_ctor_throws.cpp`)
+
+**What was tested:** a `Sample` type that prints in its constructor and destructor, and a `SampleThrow` type
+whose constructor prints, then throws. `Session` holds `Sample lock; Sample file; SampleThrow socket;` and has a
+printing destructor. `Session2` holds three plain `Sample`s and throws from its own constructor **body**. Both
+constructors' initialiser lists were written deliberately out of order (`file, socket, lock`).
+
+**My prediction:** all 18 lines right, including both orders and the lines that *don't* appear.
+
+| Case | Output | Why |
+| --- | --- | --- |
+| member `socket` throws | `ctor lock`, `ctor file`, `ctor socket`, then `dtor file`, `dtor lock`, then the `catch` | the two finished members unwind in reverse; `Session`'s body never runs |
+| | **no** `~Session` | `Session` never finished constructing |
+| | **no** `Destroyed SampleThrow` | `socket`'s own constructor didn't finish either: the same rule, one level down |
+| constructor body throws | all three `ctor`s, the body's print, then `dtor socket`, `dtor file`, `dtor lock`, then the `catch` | every member was finished before the body ran, so all three unwind |
+| | **no** `~Session2` | the body is part of the constructor, so `Session2` still never finished |
+
+**Initialiser-list order:** writing the list as `file, socket, lock` changed nothing; construction followed the
+declaration order `lock, file, socket`. GCC said so: `-Wall` (via `-Wreorder`) printed `'Session::socket' will
+be initialized after 'Sample Session::file'` for every out-of-order list, 18 warning lines in all. That warning
+exists because the list *looks* like it controls the order and doesn't. (A real bug shape: a member initialised
+from another member that is declared later reads it before it is built.)
+
+**Small notes from the run:**
+* `std::runtime_error` is declared in `<stdexcept>`. It compiled here only because `<iostream>` pulled it in
+  through libstdc++'s own includes; include what you use.
+* The `catch` prints to `std::cerr` and everything else to `std::cout`, and the order held because `std::endl`
+  flushes `cout` each line. Redirect `cout` to a file with `'\n'` instead and the two streams can come out
+  interleaved differently.
+
+**Lesson:** **a destructor runs for exactly the objects whose constructor finished, at every level.** Finished
+members of an unfinished object are destroyed in reverse declaration order; the unfinished object (and the
+member that threw) get nothing. So cleanup is only safe in a *member's* destructor, never in the destructor of
+the class whose constructor can fail.
+
+### [4] Construction and destruction order: locals, a nested scope, members, an array (`04_destruction_order.cpp`)
+
+**What was tested:** in `main`, a local `a`; a nested `{ }` block holding `b`; a `Session2` whose three members
+are initialised in a scrambled list; then `Sample c[3] = {{"localC1"}, {"localC2"}, {"localC3"}};`.
+
+**My prediction vs the output:** all right except the array's three destructor lines, which came out reversed.
+
+| | Predicted | Actual |
+| --- | --- | --- |
+| nested block | `b` built and destroyed before "Main after localB" | ✔ (a local dies at the `}` of its own block, not at the end of the function) |
+| `Session2` | members in declaration order; on exit its body first, then `socket`, `file`, `lock` | ✔ |
+| the array at exit | `localC1`, `localC2`, `localC3` | **`localC3`, `localC2`, `localC1`** |
+| everything else at exit | `Session2`, then `a` last | ✔ |
+| `-Wall` | warns about the initialiser-list order | ✔ (`-Wreorder`, 3 warnings) |
+
+**Why I got the array wrong:** I wrote "objects are destroyed in LIFO order" as my assumption, then didn't apply it
+to the array. I pictured it like freeing a linked list: start at node 0, walk to the tail. But that order is
+**forced by the pointers**: in a singly linked list you can only reach node 1 through node 0, so you save `next`,
+free the current node and move on. It's a constraint of the data structure, not a rule of the language.
+
+An array has no such constraint, and the language applies the same rule as everywhere else: **elements are
+constructed in index order (0, 1, 2) and destroyed in reverse (2, 1, 0)**. Each element is just another object
+built after the one before it. It's the same reason as for members: a later element may refer to an earlier
+one, and if element 2's constructor throws, elements 1 and 0 are unwound in reverse, exactly like a half-built
+class.
+
+**Containers are different (measured):** `std::vector`'s destruction order is **not specified** by the standard.
+libstdc++ (GCC) destroys its elements **front to back**: a `vector` of 3 printed `dtor 0`, `dtor 1`, `dtor 2`.
+So never write code whose correctness depends on the order a container destroys its elements in; if order
+matters, clear it yourself (e.g. `pop_back` in a loop).
+
+**Lesson:** **one rule covers locals, members, base classes and built-in arrays: destroyed in the reverse order
+they finished construction.** Locals die at the end of their own block. A linked list's head-first teardown is a
+consequence of its pointers, and a container's order is whatever the library chose.
+
+### [5] Fixing both anchor traps: a lock member + a key guard with `commit()` (`05_lock_and_key_fixed.cpp`)
+
+**What was built:** the anchor demo with `LockAndKey` rebuilt from two members: a `std::lock_guard<std::mutex>`
+declared **first**, then my own `KeyGuard` (inserts the key in its constructor; a `commitFlag`; `commit()`;
+the destructor erases unless committed). `LockAndKey` itself has **no destructor**, and `register_raii` calls
+`commit()` as its last line before `return 0`. An extra case: insert `"e"` by hand, then `register_raii("e", 3)`
+(fails at step 3).
+
+**First run, my predictions vs the output:** all right except the last line, and that line was the bug.
+
+| Case | Output | Verdict |
+| --- | --- | --- |
+| fail at step 2 | free, keys=0 | ✔ rolled back |
+| success | free, **keys=1** | ✔ trap (b) fixed: the commit kept it |
+| `add_key("")` throws | **free**, keys=1 | ✔ trap (a) fixed: `KeyGuard` never finished (no erase), the finished `lock_guard` unlocked |
+| `"e"` pre-inserted, then a failed register | predicted keys=2, **got keys=1** | ✘ the guard erased a key it never added |
+
+**Bug 1: a failure removed a key the call didn't add.** My model was "failures always remove the key". The full
+rule is **"a failure removes the key only if *this call* added it."** `"e"` was already in the set, so this
+call's `insert` added nothing, but the guard rolled back anyway. In the gRPC version, that's one client's failed
+request deleting another client's lock. Fix: `add_key` returns `insert(k).second` (`true` only if the key was
+really added), `KeyGuard` stores it, and the destructor erases only if `isInserted && !commitFlag`. After the
+fix: keys=2, every other line unchanged, ASan/UBSan clean.
+
+**How the destructor tells success from failure (my question):** it doesn't need to know *which* `return` ran.
+`commit()` sits only on the success exit; every `return -1/-2/-3` and every exception skips it. So all failures
+look the same to the destructor, by design. A new `if (!step(4)) return -4;` added later is covered with no
+extra code. That's the `goto` ladder gone.
+
+**Bug 2: `KeyGuard` was copyable.** `KeyGuard b = a;` compiled. Inside `LockAndKey` I was protected by accident
+(a `lock_guard` member makes the class non-copyable), but on its own the guard silently breaks. Measured on the
+pre-fix guard:
+
+| Step | `a` | `b` | `"x"` in the set |
+| --- | --- | --- | --- |
+| `KeyGuard a("x")` | inserted, not committed | | yes |
+| `KeyGuard b = a` | inserted, not committed | **inserted, not committed** (member-by-member copy) | yes, still one |
+| `a.commit()` | committed | not committed | yes |
+| `b` dies | committed | rolls back → `erase("x")` | **no: keys=0** |
+
+The success path committed and the key was erased anyway, with no crash and nothing from ASan. Fix:
+`= delete` on the copy constructor and the copy assignment (§1.6).
+
+**Lesson:** a guard must **own exactly what it acquired** (check `insert`'s `bool`), **keep it only until
+commit**, and **never be duplicated**. Three bugs, one idea: ownership is a fact the code has to track, not
+an assumption.
+
+*(Process note: the first run's `ACTUAL:` block was overwritten by the fixed run. From now on keep both,
+e.g. `ACTUAL after fix:` below the first.)*
 
 ---
 
