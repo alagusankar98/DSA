@@ -494,6 +494,46 @@ an assumption.
 *(Process note: the first run's `ACTUAL:` block was overwritten by the fixed run. From now on keep both,
 e.g. `ACTUAL after fix:` below the first.)*
 
+### [6] Can I tell that an iterator dangles? (`06_stale_iterator.cpp`)
+
+**What was tested:** a `std::set<int>` of 1..6. Save `find(3)`, insert two more keys, `assert` the saved iterator
+still reads `3`, then `erase(3)` by value ("someone else" erases it) and `erase(savedIterator)`. Built three
+ways.
+
+**Extra I added:** the `assert` after two inserts passed, which confirms §1.4: a set's nodes don't move when other
+keys are inserted, so the saved iterator stays valid until *its own* node is erased.
+
+**My predictions vs the output:**
+
+| Build | My prediction | Actual |
+| --- | --- | --- |
+| no flags | "nothing: I'm erasing something already given up" | **segfault**, exit 139 |
+| `-fsanitize=address` | a double free | **`SEGV on unknown address 0x000000000000`** (a null read), in `std::_Rb_tree_rebalance_for_erase` inside `libstdc++.so.6` |
+| `-D_GLIBCXX_DEBUG` | no idea | `Error: attempt to copy-construct an iterator from a singular iterator`, abort (exit 134) |
+
+**Why "nothing" was wrong:** `erase(it)` doesn't check anything. It trusts the iterator, goes to the node it
+points at, and rewires the tree's parent/child pointers around it to rebalance. That node has already been
+freed, so the rebalance reads freed memory. That's undefined behaviour: here it segfaulted, but it could just as
+well have "worked" and silently corrupted the tree.
+
+**Why ASan didn't say `heap-use-after-free`:** this one surprised me, and it's the main lesson. ASan only checks
+memory accesses in code **compiled with `-fsanitize=address`**. The crashing read is in
+`_Rb_tree_rebalance_for_erase`, which lives in the precompiled `libstdc++.so`, not in my file or the headers, so
+it isn't instrumented: ASan couldn't see the use-after-free, only the crash that followed when a pointer read
+out of the freed node came back as 0. (With `std::set<std::string>` in §1.4, destroying the string touched the
+node from inlined header code, which *is* instrumented, so ASan named the bug `heap-use-after-free`.) Same bug,
+two different reports, depending on which code touches the freed memory.
+
+**Why debug mode caught it:** `-D_GLIBCXX_DEBUG` swaps in containers whose iterators register with their
+container. Erasing the key by value marks every iterator to that node as **singular** (invalid), and the next
+use of one aborts with a message naming the bug exactly. It costs speed and changes the containers' layout, so
+it's a testing build only.
+
+**Lesson:** a dangling iterator **can't be detected in a normal build**. Without flags you get a crash or
+silence; ASan helps only when instrumented code makes the bad access; `-D_GLIBCXX_DEBUG` is the tool that
+actually names iterator invalidation. So the fix is design, not detection: decide who owns the key and
+make sure the iterator can't outlive it (§1.4).
+
 ---
 
 ## 4. Capstone
