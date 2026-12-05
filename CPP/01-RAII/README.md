@@ -38,7 +38,8 @@ commit/dismiss step (the same idea as `unique_ptr::release()`).
 * **Waiting for a held key without deadlocking:** the waiter must give the mutex back while it sleeps
   (`std::condition_variable::wait`, with `wait_for` as a timeout so a crashed holder can't hang it). → Concurrency.
 * **Re-entrant acquire:** if the same owner may acquire twice, release has to count (like `std::recursive_mutex`),
-  or the second acquire should fail loudly. Seen in §3 `[2]`; the fix is in the file-lock rewrite (`07`).
+  or the second acquire should fail loudly. Seen in §3 `[2]`. The fixed design (a lock table plus a write guard,
+  with a per-file writer count) is a concurrency problem, not an RAII one. → Concurrency.
 * **Lease expiry:** a lock held across two requests leaks if the client dies in between. Fix: an expiring lease
   (renewed while working) or a per-session owner. → Concurrency.
 

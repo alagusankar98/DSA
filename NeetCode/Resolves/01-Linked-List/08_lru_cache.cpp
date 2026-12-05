@@ -16,29 +16,28 @@ private:
     std::unordered_map<int, Node*> nodeMap_;
 
     void removeNode(Node* node) {
-        Node* prevNode = node->prev;
         Node* nextNode = node->next;
+        Node* prevNode = node->prev;
         prevNode->next = nextNode;
         nextNode->prev = prevNode;
     }
 
     void insertAtHead(Node* node) {
         Node* nextNode = dummyHead_->next;
-        node->prev = dummyHead_;
-        node->next = nextNode;
         dummyHead_->next = node;
         nextNode->prev = node;
+        node->prev = dummyHead_;
+        node->next = nextNode;
     }
 
-    Node* evictNodeIfFullOrReturnTail() {
+    Node* evictIfFullOrReturnTail() {
         if(nodeMap_.size() != maxSize_) return nullptr;
 
-        Node* node = dummyTail_->prev;
-        removeNode(node);
-        nodeMap_.erase(node->key);
-        return node;
+        Node* tailNode = dummyTail_->prev;
+        removeNode(tailNode);
+        nodeMap_.erase(tailNode->key);
+        return tailNode;
     }
-
 public:
     LRUCache(int capacity) {
         assert(capacity != 0);
@@ -46,7 +45,8 @@ public:
         dummyTail_ = new Node();
         dummyHead_->next = dummyTail_;
         dummyTail_->prev = dummyHead_;
-        maxSize_ = static_cast<std::size_t>(capacity);
+        maxSize_ = static_cast<int>(capacity);
+        nodeMap_.reserve(maxSize_);
     }
 
     LRUCache (const LRUCache&) = delete;
@@ -59,26 +59,27 @@ public:
             removeNode(it->second);
             insertAtHead(it->second);
         }
-
         return returnVal;
     }
     
     void put(int key, int value) {
+
         if(auto it = nodeMap_.find(key); it != nodeMap_.end()){
             it->second->val = value;
             removeNode(it->second);
             insertAtHead(it->second);
         } else {
-            Node* newNode = evictNodeIfFullOrReturnTail();
+            Node* newNode = evictIfFullOrReturnTail();
             if(!newNode) newNode = new Node();
-            newNode->key = key;
             newNode->val = value;
-            nodeMap_[key] = newNode;
+            newNode->key = key;
+            nodeMap_[newNode->key] = newNode;
             insertAtHead(newNode);
         }
+        
     }
 
-    ~LRUCache() {
+    ~LRUCache(){
         Node* current = dummyHead_;
 
         while(current) {

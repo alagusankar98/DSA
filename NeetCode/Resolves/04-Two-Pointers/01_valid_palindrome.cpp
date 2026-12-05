@@ -9,9 +9,10 @@ bool isPalindrome(std::string_view s) {
 
         if(left >= right) break;
 
-        if(std::toupper(static_cast<unsigned char>(s[left])) != std::toupper(static_cast<unsigned char>(s[right]))) return false;
+        if( std::toupper(static_cast<unsigned char>(s[left])) != std::toupper(static_cast<unsigned char>(s[right])) ) return false;
         left++;
         right--;
     }
+
     return true;
 }
