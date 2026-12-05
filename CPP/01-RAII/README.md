@@ -32,6 +32,9 @@ hides: **(a)** if adding the key throws, the destructor never runs (the object n
 the mutex stays locked; **(b)** the key must be removed only on *failure*, so the guard needs a
 commit/dismiss step (the same idea as `unique_ptr::release()`).
 
+**Prerequisites:** [`PREREQUISITES.md`](PREREQUISITES.md): references, `const` member functions, `this`, the copy
+constructor and operator overloading, which the Rule of 3 exercise (`07`) needs.
+
 **Carry-forward:**
 * **"Is the thing my handle points to still alive?"** A raw pointer, reference or iterator can't answer that (§1.4).
   `std::weak_ptr::lock()` can. → Smart pointers.
