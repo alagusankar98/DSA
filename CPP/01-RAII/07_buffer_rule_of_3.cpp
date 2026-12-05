@@ -40,11 +40,11 @@
 bool fail_next_alloc = false;
 
 char* alloc(std::size_t n) {
-    char* ptr = new char[n];
-    if(ptr == nullptr || fail_next_alloc) {
+    if(fail_next_alloc) {
         fail_next_alloc = false;
-        throw std::runtime_error("Unable to allocate memory");
+        throw std::bad_alloc();
     }
+    char* ptr = new char[n];
     return ptr;
 }
 
@@ -53,8 +53,7 @@ class Buffer {
         char* head_;
         std::size_t size_;
     public:
-        Buffer(std::size_t n, char fill) : head_(nullptr), size_(n) {
-            head_ = alloc(n);
+        Buffer(std::size_t n, char fill) : head_(alloc(n)), size_(n) {
             for(std::size_t i = 0; i < n; i++){
                 head_[i] = fill;
             }
@@ -64,7 +63,7 @@ class Buffer {
             return size_;
         }
 
-        char& operator[](std::size_t i) const {
+        const char& operator[](std::size_t i) const {
             return *(head_ + i);
         }
 
@@ -72,26 +71,54 @@ class Buffer {
             return *(head_ + i);
         }
 
-        Buffer(const Buffer& buf) {
-            size_ = buf.size();
-            head_ = alloc(size_);
+        Buffer(const Buffer& buf) : size_(buf.size()), head_(alloc(buf.size())) {
             for(std::size_t i = 0; i < buf.size(); i++) {
                 head_[i] = buf[i];
             }
         }
 
         Buffer& operator=(const Buffer& buf) {
-            if(this == &buf) return *this;
-            delete[] this->head_;
-            this->head_ = alloc(buf.size());
-            this->size_ = buf.size():
-            for(std::size_t i = 0; i < buf.size(); i++) {
-                this->head_[i] = buf[i];
-            }
+            Buffer bufCopy(buf);
+            std::swap(bufCopy.head_, head_);
+            std::swap(bufCopy.size_, size_);
             return *this;
+        }
+
+        void print() const {
+            for(std::size_t i = 0; i < size_; i++) {
+                std::cout << head_[i];
+            }
+            std::cout << std::endl;
         }
 
         ~Buffer() {
             delete[] head_;
         }
 };
+
+int main() {
+    //   a. Buffer a(3,'x'); Buffer b = a; change b[0]. Print both: a must be unchanged.
+    Buffer a(3,'a');
+    Buffer b = a; // Copy Constructor
+    b[0] = 'b';
+    a.print();
+    b.print();
+    //   b. Buffer c(5,'y'); c = a; then change a[0]. Print both: c must be unchanged.
+    Buffer c(5,'y');
+    c = a; // Copy Assignement operator
+    c[0] = 'c';
+    a.print();
+    c.print();
+    //   c. a = a; print a.
+    a = a;
+    a.print();
+    //   d. Buffer d(4,'z'); set fail_next_alloc = true; try { d = a; } catch the bad_alloc; print d: still "zzzz".
+    Buffer d(4,'z');
+    fail_next_alloc = true;
+    try { 
+        d = a; 
+    } catch (const std::exception& ex) {
+        std::cerr << ex.what() << std::endl;
+    }
+    d.print();
+}

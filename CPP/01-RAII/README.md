@@ -12,6 +12,8 @@
 * Rule of 3 / 5 / 0: what each one says, and *why* owning a raw resource forces it.
 * What goes wrong with a copied raw-pointer owner (shallow copy → double free), and how `= delete` or a smart-pointer member fixes it.
 * What it costs: does RAII add any runtime overhead compared with a manual `free` / `delete`?
+* Can a destructor throw? What happens if it does, and how do you report a cleanup error instead?
+* How do you write a copy assignment that leaves the object unchanged if it throws (the strong guarantee)?
 
 **Already seen in DSA (fold these in first):**
 * `NeetCode/09-Tries/README.md` `[1]` Implement Trie: the missing Rule of Three (a raw-pointer owner with a destructor but compiler-generated copies), fixed with `= delete`. Also why `delete &root_` on a by-value root is UB, and the iterative vs `unique_ptr` destructor trade-off.
@@ -45,6 +47,11 @@ constructor and operator overloading, which the Rule of 3 exercise (`07`) needs.
   with a per-file writer count) is a concurrency problem, not an RAII one. → Concurrency.
 * **Lease expiry:** a lock held across two requests leaks if the client dies in between. Fix: an expiring lease
   (renewed while working) or a per-session owner. → Concurrency.
+* **Owners with custom cleanup:** `std::unique_ptr<T[]>` as the array member (the Q2 follow-up in `[9]`), and a custom
+  deleter for C handles like `DIR*` (`closedir`) or an fd, so helpers like `open_fds` are RAII too. → Smart pointers.
+* **Moves:** `Buffer`, `TempFile` and `Session` have no move operations, so they can't be returned from a factory or
+  stored in a growing `vector` (snippet `[8]`-1's dead end). Write `Buffer`'s move constructor and move assignment, and
+  see why `vector` only uses a move constructor marked `noexcept`. → Move semantics.
 
 **Sources:** learncpp.com (main text) · cppreference (exact rules) · CppCon "Back to Basics" talks (tired blocks) · an LLM as quizmaster, with every claim checked by an experiment.
 
@@ -250,17 +257,25 @@ Rule of Zero passing the decision upwards.
 * The five: destructor, copy ctor, copy `=`, move ctor, move `=`. Rule of 3/5: write #1 → decide the rest. Rule of 0:
   declare none (constructors are fine). An owner's copy: `= delete`, a deep copy, or a move — never the default.
 * A guard undoes only what **it** did: keep `insert(k).second`, roll back only if inserted and not committed.
-* A guard undoes **only what it did**: check `insert`'s `bool`; roll back on failure with a `commit()` flag.
 * Never wait while holding the mutex the holder needs to release.
 * **A user-declared destructor** still leaves an implicit **copy constructor** (deprecated, but generated) and
   suppresses the implicit **move** constructor, so `std::move(guard)` silently **copies**. `-Wall -Wextra` print
   nothing; only `-Wdeprecated-copy-dtor` warns.
 * A **reference member** implicitly deletes copy *assignment*, not copy *construction*.
 * On a `std::shared_mutex`: readers take `std::shared_lock`. `std::unique_lock` is exclusive, so readers block readers.
+* Destructors are implicitly `noexcept`: never let an exception out. Swallow inside (`catch (...)`), free memory outside
+  the `try`, and offer `close()` / `flush()` for callers who need the error.
+* An RAII guard needs a **name**: `std::lock_guard<std::mutex>{m};` is a temporary that unlocks at the `;`.
+* **Exception-safety guarantees:** *no-throw* (never throws: swaps of built-ins, destructors), *strong* (on a throw the
+  object is unchanged: copy-and-swap), *basic* (no leak, object valid, contents unspecified: `std::vector`'s copy `=`).
+  Before reasoning about "it fails halfway", check that anything on that path can throw at all.
+* Copy-and-swap: copy into a local (may throw, touches nothing), `swap` members (no-throw), the local's destructor
+  frees the old state. A clean ASan run doesn't prove there's no leak (`[8]`-2).
 
 ### My answer in 2–3 sentences
 
-*(Cold interview answers to the questions at the top, written only once I can say them without notes.)*
+*(Interview answers to the questions at the top. I attempt each one first; where the sessions already showed it, the
+answer is written from there. Each note says what came from my attempt and what was corrected.)*
 
 **Q: What happens, and in what order, when an object is constructed and destroyed? What if a constructor throws?**
 *(Said nearly cold on Dec 4, after `03`; one correction folded in: see the note below.)*
@@ -298,6 +313,101 @@ after all three members were built, and `~Session2` still never ran.
   constructor. The list picks *which constructor* a member gets, never *when* it runs.
 * Cleanup that must survive a failed constructor belongs in a **member's** destructor (a `lock_guard`, a
   `unique_ptr`), never in the enclosing class's destructor, which won't run (§1.2).
+
+**Q: Can a destructor throw? What happens if it does, and how do you report a cleanup error instead?**
+*(Said cold on Dec 5, in stage 4, after snippet `[8]`-3 and a follow-up; two fixes folded in: see below.)*
+
+> A destructor is implicitly `noexcept`, so an exception that escapes it calls `std::terminate` on the spot: no
+> `catch` anywhere can see it. So the destructor does its cleanup and swallows any error (`catch (...)` inside it). If
+> the caller needs to react to that error, expose the same work as a public method (`flush()`, `close()`) that can
+> throw normally, call it before the object dies, and leave the destructor as the silent fallback.
+
+**The fixes to what I first said:**
+* "A destructor *cannot* throw" isn't quite it: you can mark one `noexcept(false)`, and then a throw is catchable.
+  Don't: a destructor that throws **while the stack is already unwinding from another exception** is an unconditional
+  `terminate`.
+* I left out the fallback. The public method doesn't replace the destructor's cleanup: if nobody called `close()`,
+  the destructor still frees and closes, best-effort. `std::fstream` works this way. Freeing memory goes outside the
+  `try`, so it happens even when the logging fails.
+
+**Q: How do you write a copy assignment that leaves the object unchanged if it throws (the strong guarantee)?**
+*(Said cold on Dec 5, after `07` and the follow-ups in `[9]`; two small fixes folded in: see below.)*
+
+> Build the copy with the copy constructor into a local object first, instead of overwriting my own contents in
+> place. If the copy constructor throws, `*this` was never touched; if it succeeds, I swap my members with the local's,
+> and swapping pointers and sizes can't throw. My old contents now sit in the local, whose destructor frees them when
+> it goes out of scope at the `return`, so nothing leaks either (and `a = a` is safe without a check).
+
+**The fixes to what I first said:**
+* I said "if the class has a good **constructor**": the old contents are freed by the local's **destructor**. A class whose
+  members are all RAII owners gets a correct one for free.
+* Name the guarantee in the first sentence: *strong* means the operation either fully succeeds or leaves the object
+  exactly as it was. The recipe is "do everything that can fail first, commit with operations that can't".
+
+**Q: What is RAII, and why does cleanup still happen on an early `return` or an exception?**
+*(Said cold on Dec 5; one fix folded in: see below.)*
+
+> RAII (Resource Acquisition Is Initialization) means a resource is acquired in an object's constructor and released
+> in its destructor, so the resource's lifetime is the object's lifetime. A fully constructed local object is
+> destroyed whenever its scope ends, by a normal exit, an early `return`, or stack unwinding from an exception, so its
+> destructor runs and frees the resource on every path.
+
+**The fix to what I first said:** "its scope is tied to where it lives" had it backwards: the object's **lifetime** is
+tied to its scope (for a local) or to its owner (for a member, which dies with the enclosing object). It's the
+compiler's guaranteed destructor call at scope exit, including during unwinding, that does the work.
+
+**Q: Which special members does the compiler generate on its own, and when does it stop?**
+*(Dec 5: my attempt named only three of the six, and only `= delete` as the way to stop one; then I was out of ideas,
+so this was taught and written for me.)*
+
+> It can generate six: the default constructor, the destructor, the copy constructor and copy assignment, and the
+> move constructor and move assignment, each only if I declared nothing that suppresses it. Declaring any constructor
+> removes the default constructor; declaring a destructor or a copy operation removes both moves while the shallow
+> copies are still generated (deprecated); declaring a move operation makes both copies deleted. So a class that
+> only writes a destructor gets the worst mix for an owner: no moves, shallow copies.
+
+Measured (Dec 5): `A(int)` only → `A a;` fails (*no matching function for call to 'A::A()'*); a user destructor →
+`B b2 = std::move(b1);` printed `B: copy ctor` (only `-Wdeprecated-copy-dtor` warns); a user move constructor →
+`C c2 = c1;` fails (*use of deleted function 'C::C(const C&)'*). Snippet `[8]`-1 is the middle row in the wild.
+
+**Q: Rule of 3 / 5 / 0: what does each say, and why does owning a raw resource force it?**
+*(Dec 5: my attempt had the Rule of 0 right, the Rule of 3 triggered only by the destructor, and the Rule of 5 without
+its reason; completed for me.)*
+
+> Rule of 3: if a class needs to write any one of the destructor, copy constructor or copy assignment, it needs all
+> three, because the need means it owns something and the generated copies would only copy the handle (two owners,
+> a double free). Rule of 5: also write the two moves, because a user-declared destructor removes the implicit moves
+> and every "move" silently becomes that deep copy (or fails if copies are deleted). Rule of 0: everywhere else,
+> write none of the five: hold resources in RAII members (`std::vector`, `std::string`, `std::unique_ptr`) and the
+> generated members do the right thing.
+
+**Q: What goes wrong when a raw-pointer owner is copied, and how does `= delete` or a smart-pointer member fix it?**
+*(Said cold on Dec 5; three fixes folded in: see below.)*
+
+> The generated copy copies the pointer, not what it points to, so two objects own one resource. When either one is
+> destroyed it frees the resource, leaving the other dangling, and its destructor later frees it again: a double free.
+> `= delete` on the copy constructor and copy assignment makes every copy a compile error. A `std::unique_ptr` member
+> already has its copies deleted, so the enclosing class's generated copies are deleted too, while its moves still
+> work, with no special members written at all. The third option is a real deep copy, written by hand (`07`).
+
+**The fixes to what I first said:**
+* "Another object has a copy of the same **resources**": it has a copy of the same **pointer**. That's the whole bug:
+  the resource isn't copied, the handle is.
+* "The default **constructors** of the new class respect the same": it's the enclosing class's generated **copy**
+  operations that become deleted, because a member can't be copied. Its generated **moves** still work, since
+  `unique_ptr` can move. (A `std::shared_ptr` member is different: copies are allowed and *share* the resource, with
+  a reference count deciding who frees it: → Smart pointers.)
+* I gave two fixes; there are three, and I've used each: `= delete` (`05`), a deep copy (`07`), an owning member with
+  the Rule of 0 (snippet `[8]`-1's fix).
+
+**Q: What does RAII cost compared with a manual `free` / `delete`?**
+*(Dec 5, from `[10]`: I predicted "some overhead, but worth it", fewer instructions for `lock_guard` and an extra `get()`;
+the leak-on-throw part was right, the rest was measured.)*
+
+> Nothing on the path that actually runs: at `-O2`, `lock_guard` compiles to the same `lock`/`unlock` calls as
+> hand-written code, and `unique_ptr::get()` is free. The only extra machine code is a landing pad that frees the
+> resource if an exception passes through, kept in a cold section; correct manual code would need the same cleanup
+> as a hand-written `try`/`catch` in every function.
 
 ---
 
@@ -552,8 +662,260 @@ silence; ASan helps only when instrumented code makes the bad access; `-D_GLIBCX
 actually names iterator invalidation. So the fix is design, not detection: decide who owns the key and
 make sure the iterator can't outlive it (§1.4).
 
+### [7] Stage 3: a Rule-of-3 `Buffer` with a real deep copy (`07_buffer_rule_of_3.cpp`)
+
+**The task:** a class that owns a heap `char` array, with a deep-copy constructor and a copy assignment that handles
+any sizes, survives `a = a`, and leaves its target **unchanged** if the allocation throws (the strong guarantee). A
+`fail_next_alloc` flag in my own `alloc()` helper forces that failure. Cases: (a) copy-construct, then change the
+copy; (b) assign 5 ← 3; (c) `a = a`; (d) assign with a forced allocation failure.
+
+**A detour first.** The exercise needed class mechanics I hadn't met yet (references, `const` member functions,
+`this`, the copy constructor, operator overloading), so I read those learncpp lessons and drilled lvalues and
+lifetimes. Notes and drill: `PREREQUISITES.md`. I didn't write the PREDICTION block before coding; the first
+attempt's crashes played that role.
+
+**First attempt, under ASan (my test harness was the assistant's):**
+
+| Case | Result | Cause |
+| --- | --- | --- |
+| a | **SEGV** in the copy constructor | it never allocated: it wrote through an uninitialised `head_` |
+| b | **heap-buffer-overflow** printing `c` | `operator=` replaced the array but not `size_` (still 5 for 3 bytes) |
+| c | correct | an `if (this == &buf)` check |
+| d | **heap-use-after-free** printing `d` | delete-first, then `alloc` threw: `head_` kept the freed address |
+
+Also wrong: `alloc` called `new` and *then* checked the flag (16 bytes leaked per forced failure), tested `new`'s
+result for `nullptr` (a plain `new` never returns null; it throws `std::bad_alloc` itself), and threw a
+`runtime_error` a `catch (std::bad_alloc&)` wouldn't catch. And the `const operator[]` returned `char&`: legal,
+because `const` is shallow (the pointer becomes `char* const`, the chars stay writable), but it lets callers write
+into a const `Buffer`.
+
+**Why delete-first can't work, traced (`d = a`, `d` = `"zzzz"`, allocation fails):** `delete[] head_` frees
+`"zzzz"`; `alloc` throws, so `head_ = ...` never runs; `d` is left pointing at freed memory, neither its old self nor
+a copy of `a`, and its destructor later frees the same address again. **The rule: do everything that can fail first,
+and change the object only after all of it has succeeded.** In order: allocate into a *local*, copy into it, then
+delete the old array and switch the pointer and size. A throw in the first two steps leaves `d` untouched, and
+`a = a` copies from the old array while it's still alive, so the `this ==` check isn't needed.
+
+**"But where is RAII in that?"** (my question). It isn't: the local `char*` between "allocate" and "switch" has no
+owner, so anything throwing in between would leak it. It's safe for `char` only because copying a byte can't throw.
+The RAII form lets a **local `Buffer`** own the new array from the moment it exists: **copy-and-swap.**
+
+| Step | `this` | `bufCopy` (local) |
+| --- | --- | --- |
+| `Buffer bufCopy(buf);` | old array | its own new copy of `buf` |
+| `std::swap` the `head_`s, then the `size_`s | the new copy | **the old array** |
+| `return *this;` | done | its destructor frees the old array |
+
+If the copy constructor throws, `bufCopy` never existed ([3]: no destructor), and `this` was never touched. Two
+things I had to clear up: you swap the **members**, not the objects (`this` is an rvalue pointer and can't be
+assigned; an object never changes its address), and `bufCopy.head_` is reachable because **`private` is per class,
+not per object**: any `Buffer` member function can touch any `Buffer`'s privates.
+
+**Second attempt:** three bugs. `std::bad_alloc("...")` doesn't compile (it has only a no-argument constructor). I
+kept the old `delete[] this->head_` *and* added the swap, so `bufCopy` left holding the already-freed array and
+its destructor freed it again: ASan *attempting double-free* in cases b and c. And no `return *this;`
+(`-Wreturn-type`; falling off the end of a value-returning function is UB).
+
+**Final version:** 0 warnings with `-Wall -Wextra`, clean under ASan/UBSan. Output: `aaa`/`baa`, `aaa`/`caa`,
+`aaa`, then `std::bad_alloc` and `zzzz`: `d` unchanged. `operator=` contains no `delete[]` at all; cleanup is the
+local's destructor. Leftovers: `<new>` and `<utility>` are still included only transitively through `<iostream>`.
+
+**Lessons:**
+* **The copy constructor starts from raw memory; copy assignment starts from a live object.** Only assignment has an
+  old array to deal with, and that's where self-assignment and the failure case come from.
+* **The strong guarantee is about order:** acquire and copy first, destroy the old state last.
+* **Copy-and-swap is that order made RAII:** the copy constructor does the acquiring, a no-throw swap does the commit,
+  and the destructor does the cleanup on every path. It reuses the copy constructor instead of repeating its loop.
+* **This much ceremony belongs only in a class that owns one raw resource** (§1.5). Classes built from such owners
+  write none of it (Rule of Zero), and in practice `std::vector<char>` already is this `Buffer`.
+
+### [8] Stage 4: spot the bug, four planted snippets
+
+Four short programs, each with one bug typical of the topic, answered cold: name the bug, say what happens at runtime,
+give the fix. Each was built with `-Wall -Wextra` and ASan/UBSan and run. **Score: 1 right, 1 right bug for the wrong
+reason, 2 missed** (snippet 1 left blank, then reasoned out with a hint).
+
+**Snippet 1: a pointer owner in a `vector`.** `Handle` holds `int* data_`, `new`s it in the constructor and `delete`s it
+in the destructor, nothing else. `main` does `v.push_back(Handle(1)); v.push_back(Handle(2));` and prints both.
+* **My answer:** blank. With a hint I got the mechanism: `push_back` builds its own element from the temporary (and
+  `emplace_back` builds it in place).
+* **Actual:** ASan *attempting double-free*. **The bug is the class, not `push_back`: it breaks the Rule of 3.** The
+  user-declared destructor suppresses the implicit move (§1.6), so the vector copies the temporary with the generated
+  **shallow** copy constructor; both point at one `int`; the temporary's destructor frees it at the `;`. The second
+  `push_back` grows the vector and shallow-copies `v[0]` again.
+* **Measured:** `emplace_back` alone still crashes (*heap-use-after-free* in `get()`: the growth copies). With
+  `reserve(2)` first it prints `1 2` cleanly. **Not fixed, hidden**: the next copy of a `Handle` brings it back.
+* **Fix:** Rule of Zero (hold an `int`, or a `std::unique_ptr<int>`, which the vector can move), or a deep copy as in
+  `07`. `= delete` turns it into a compile error, but with no move constructor the vector can't grow at all (→ Move
+  semantics).
+* **Interview answer:** "It breaks the Rule of 3: the destructor suppresses the implicit move, so `push_back` uses the
+  shallow copy constructor, and the temporary's destructor frees what the element points to: a double free."
+
+**Snippet 2: two raw members, the second one throws.** `Session() : log_(new int[64]), sock_(openSocket()) {}`, where
+`openSocket()` throws; the destructor frees both.
+* **My answer (right):** `log_` leaks, because `Session` never finished, so `~Session` never runs ([3], §1.2). Moving the
+  allocation after the throwing call isn't a real fix: once `sock_` also owns something, no order is safe. **One RAII
+  owner per resource** (`std::vector<int>` for the log, a socket class), and `Session` becomes Rule of Zero.
+* **Measured surprise:** ASan reported **nothing** on one run. LeakSanitizer counts memory as leaked only if no pointer
+  to it survives anywhere, and `log_`'s value was still sitting in `s`'s dead stack bytes. In a loop of 3 it reported
+  *512 bytes leaked in 2 allocations* (all but the last). **A clean ASan run doesn't prove there's no leak.**
+
+**Snippet 3: a throwing destructor.** `~Logger() { flush(); }`, where `flush()` throws; `main` wraps `Logger log;` in
+`try`/`catch` and prints `after` at the end.
+* **My answer:** the throw escapes because by the time the destructor runs, the try block is over, so its `catch` can't
+  see it; maybe an outer `try` would help.
+* **Actual:** `terminate called after throwing an instance of 'std::runtime_error'`, exit 134; `caught` and `after`
+  never print. **Destructors are implicitly `noexcept`** (C++11), and a throw leaving a `noexcept` function calls
+  `std::terminate` on the spot: there's nothing to catch, so an outer `try` doesn't help either.
+* **Why my scope reasoning was wrong:** `log` is destroyed *as control leaves* the try block, still inside it. With
+  `~Logger() noexcept(false)` the same program prints `working`, `caught: disk full`, `after` (measured). Even then
+  it's a bug: a destructor that throws **during unwinding from another exception** is an unconditional `terminate`.
+* **Fix:** a destructor never lets an exception out. Catch inside it and log or drop the error; give callers an
+  explicit `flush()` / `close()` to call first when they care, where throwing is safe (`std::fstream` works this way).
+
+**Snippet 4: a guard with no name.** `std::lock_guard<std::mutex>{m};  // hold the lock for the rest of main`, then a
+second thread `try_lock`s `m`.
+* **My answer:** the guard holds `m` until `main` ends, so the other thread can't get it (and a thread that didn't lock a
+  mutex mustn't unlock it).
+* **Actual:** `other thread got the lock: 1`, 0 warnings. **No name means a temporary**: it locks and is destroyed at the
+  `;`, so nothing after that line is protected. The comment claims the opposite, which is why this survives review.
+* **Fix:** name it: `std::lock_guard<std::mutex> lk{m};` or `std::lock_guard lk(m);`. The parenthesised nameless form
+  `std::lock_guard<std::mutex>(m);` at least fails to compile: it declares a new variable named `m`, and `lock_guard` has
+  no default constructor.
+* (The other thread unlocks only after its own `try_lock` succeeded, so it owns the lock then: that part was fine.)
+
+**Lessons:**
+* A raw-pointer owner that writes only a destructor is a double free waiting for its first copy, and containers copy
+  (or move) behind your back.
+* Sanitizers miss things: an uninstrumented library (`[6]`), a leaked pointer still visible in dead stack memory (here).
+* Destructors are `noexcept`: cleanup errors are swallowed or reported by an explicit call, never thrown.
+* An RAII guard works only if it has a name; a nameless one releases at the `;`.
+
+### [9] Stage 4: interviewer follow-ups on my `Buffer`
+
+One question at a time on `07`'s final `Buffer`, each building on the last answer, until a gap appeared.
+
+**Q1. "Convince me your copy-and-swap `operator=` is exception-safe: which lines can throw, and what state is `*this`
+in?"** Right: the swaps can't throw; if `Buffer bufCopy(buf)` throws at `alloc`, it unwinds and neither `a` nor `b` has
+changed. Said "the swaps can't throw" without the reason: they swap a pointer and a `size_t`, which is copying bits.
+**Wrong word:** I said that if the copy constructor's body threw after `alloc` succeeded, there'd be a *dangling*
+pointer. It's a **leak**: `bufCopy` never finished, so `~Buffer` never runs and nobody points at the array any more.
+Dangling = a pointer to freed memory still in use; leaked = memory never freed and unreachable. (For `char` it can't
+happen: copying a byte can't throw.)
+
+**Q2. "Now the elements are `std::string`s, and copying element 3 throws. What leaks, and fix it without
+`try`/`catch`."** Skipped *what leaks*: the whole array **and** every string already assigned (each owns its own heap
+buffer), because `delete[]` never runs. **Fix right:** move the array into its own RAII member with a destructor and
+deleted copies. It's a finished member when the constructor body runs, so it's destroyed when the body throws ([3]).
+Also right: `Buffer` then writes no destructor. The detail: it still writes copy construction and copy assignment,
+since a non-copyable member makes the generated ones deleted ("Rule of 3 minus the destructor"). The ready-made
+member is `std::unique_ptr<std::string[]>` (→ Smart pointers); swapping two of them can't throw, so copy-and-swap still
+works.
+
+**Q3. "Ops wants `~Buffer` to log `freed N bytes`, and the log write throws on a full disk."** (1) Right: straight to
+`terminate`, via the implicit `noexcept`. (2) Right: `try`/`catch` inside the destructor, error swallowed or printed to
+`std::cerr`. Refinements: `catch (...)`, so nothing escapes; `delete[]` outside the `try`, since freeing is the real job
+and the log is best-effort. (`std::cerr` won't throw: iostreams set a failure flag by default.) **(3) The gap:** asked how
+a *caller* could find out about the error, I answered with which stream to print to. A stream informs a human, not the
+code. The answer is an explicit `close()` / `flush()` the caller can call first, where the error reaches it normally,
+with the destructor as the silent fallback (`std::fstream`'s design, and the fix from `[8]`-3 that hadn't stuck). Then
+said the cold answer, now in §2.
+
+**Q4. "Your teammate says: when sizes match, copy into the existing array instead of allocating."**
+* *Faster?* Right, but not because "the OS hands out a heap segment": `new` usually serves from the allocator's own free
+  lists. The saving is an allocate plus a free per assignment, and reusing a cache-hot array instead of a cold one.
+* *Strong guarantee for `char`?* I described a half-copied mix if it "fails midway". **Nothing in that loop can throw**
+  (byte copies, no allocation), so the shortcut keeps the strong guarantee and is simply better for `char`. Check
+  whether anything can throw before reasoning about a failure halfway.
+* *For `std::string`?* Right that it can end up mixed (a string assignment may allocate and throw partway). But that's
+  not "corruption": every string is still valid, nothing leaks, the destructor works. That level is the **basic
+  guarantee**. And "even faster for strings" was muddled: the shortcut saves only the one array allocation; each string
+  assignment may still allocate.
+
+**The three guarantees** (new vocabulary):
+
+| Guarantee | If an exception is thrown… | Seen here |
+| --- | --- | --- |
+| **No-throw** | it never throws | swapping pointers, destructors |
+| **Strong** | the object is unchanged, as if the call never happened | copy-and-swap; the shortcut for `char` |
+| **Basic** | no leak, object still valid, contents unspecified | the shortcut for `std::string` |
+
+`std::vector`'s copy assignment reuses existing storage like the teammate's shortcut and promises only the **basic**
+guarantee: the standard chose speed. Need strong? Copy into a local and `swap` it in yourself.
+
+**Gaps found:** leaked vs dangling (the word); the caller-facing error path for cleanup (now a §2 answer); the names of
+the guarantees; checking whether anything can throw before reasoning about a mid-way failure.
+
+### [10] What does RAII cost? Manual vs RAII, in machine code (`10_raii_cost.cpp`)
+
+**What was tested:** two pairs of functions, compiled at `-O2` and disassembled (`objdump -dr`): `lock()`/`unlock()` vs a
+`std::lock_guard`, and `new`/`delete` vs `std::make_unique`, each around a call to `use(int*)`. `use` is declared but
+not defined, so the compiler must assume it can throw and can't optimise the allocation away. (First build failed: the
+RAII lock function was also named `manual_lock`, a redefinition.)
+
+**My predictions vs the output:**
+
+| | My prediction | Actual |
+| --- | --- | --- |
+| overall | "additional overhead compared to a normal free, but worth it" | **none on the normal path**, except one saved register in the heap case |
+| `raii_lock` | fewer instructions than `manual_lock` ("removal of free/delete") | **identical**, instruction for instruction: `pthread_mutex_lock`, error check, `++x`, `pthread_mutex_unlock` |
+| `raii_heap` | an extra `get()` whenever the pointer is used | `get()` costs **nothing** (the pointer is already in a register). Same calls in the same order as manual; plus `push`/`pop %r12` |
+| `use()` throws | manual leaks; `unique_ptr`'s destructor frees it | **right**, and that's where the only extra code is |
+
+**Why the lock versions are identical:** `lock_guard`'s constructor and destructor are tiny `inline` functions that
+call `m.lock()` and `m.unlock()`. At `-O2` they're inlined into exactly the two calls I wrote by hand. RAII doesn't
+remove the unlock, it writes it for me. (Both versions also contain a branch to throw `std::system_error` if
+`pthread_mutex_lock` fails: that's `std::mutex::lock()`, not RAII.)
+
+**What the extra heap code is:** a **landing pad**, 3 instructions at the end of `raii_heap` plus 5 in a separate
+`raii_heap(int) [clone .cold]` function placed in `.text.unlikely`. It runs only when `use()` throws: it calls
+`operator delete(p, 4)` and then `_Unwind_Resume` (keep unwinding to the caller). The `push`/`pop %r12` on the normal
+path just keeps a register free for it. `manual_heap` has no landing pad at all, which is exactly its bug: if `use()`
+throws, the `int` leaks.
+
+**Lesson:** RAII costs **nothing on the path that runs**. The only extra machine code is the cleanup for the exception
+path, which the manual version needed too and didn't have; it's kept out of the hot code (`.cold`), so it doesn't
+even take up instruction cache until an exception happens. So "overhead, but worth it" is the wrong trade-off: the
+honest comparison is RAII vs *correct* manual code, and correct manual code would need the same cleanup (a
+`try`/`catch` that deletes and rethrows), written by hand, in every function.
+
 ---
 
 ## 4. Capstone
 
-*(Added at the end of the topic: build from scratch, debug, and/or a "why it's necessary" scenario. The problem statement goes here, then the review outcome.)*
+**Chosen (Dec 5): build from scratch.** Full statement, test cases and predict questions: `11_capstone_tempfile_session.cpp`.
+
+* **`TempFile`** owns a temporary file (an fd from `mkstemp` **and** the file on disk): created in the constructor,
+  closed and unlinked in the destructor, which never throws; an explicit `close()` that throws is how a caller learns
+  of cleanup errors; safe to call twice; not copyable.
+* **`Session`** holds a `lock_guard`, a `TempFile` and the `Buffer` from `07`, in that order, and declares **none** of
+  the five special members (Rule of Zero).
+* **Checked by:** the open-fd count from `/proc/self/fd`, whether the file still exists, and whether another thread can
+  take the lock, after a normal run, a failing `Buffer`, a failing `TempFile`, and an explicit `close()`. Plus: a copy
+  of `Session` must not compile, with no `= delete` written anywhere. Clean under ASan/UBSan, 0 warnings.
+
+**Review outcome (Dec 6): passed.** Done unassisted except for API questions (`std::string::data()` is writable
+since C++17, so the path member owns `mkstemp`'s buffer with no raw `new`; `std::string_view(ptr, len)` borrows
+`Buffer`'s bytes with no copy; the `<dirent.h>` calls). Clean under ASan/UBSan, 0 warnings. All cases measured: open fds
+4 → 4 after every case, no `raii_*` file left in `/tmp`, the lock free after every scope and every failure, the file gone
+after the first of three `close()` calls. `Session copy = s;` fails with *"Session::Session(const Session&) is
+implicitly deleted"*, pointing at `lock_guard`'s deleted copy: one non-copyable member is enough, no `= delete` written.
+
+* **Bugs on the way:** `open_fds` hung: a `continue` jumped past the `readdir` at the bottom of a `while` (so it never
+  advanced) and the `strcmp` test was inverted (`strcmp` returns 0 on a match), so every entry took the `continue`.
+  Fixed by advancing in a `for` header, where `continue` can't skip it. Case c aborted: the test counted entries
+  *inside* the nonexistent directory, outside the `try`, so the helper's own exception was uncaught → `terminate`.
+  Both errors said only *No such file or directory*; a path in the message would have shown which one threw.
+* **First review, two real items (fixed):** (1) the members were declared lock, `Buffer`, `TempFile`, so in case b
+  `Buffer` threw before any `TempFile` existed and the case tested nothing about cleanup after a partial failure;
+  reordered to lock, `TempFile`, `Buffer`, and case b now builds the file, fails, and still leaves nothing behind.
+  (2) `close()` threw before setting the fd to `-1`, so the destructor would `close` the same number again; on Linux
+  the fd is released even when `close` fails, so a retry can close another thread's newly opened file. Now the member
+  is cleared first, then the result checked.
+* **Left as polish:** `std::string_view::data()` passed to C APIs (`access`, `opendir`) isn't guaranteed to end in
+  `'\0'` (take `const std::string&`); `Buffer::data() const` returns a writable `char*` (shallow const again); a
+  `try`/`catch` in `~TempFile` around C calls that can't throw; `errno` read after `closedir`; a few includes only
+  pulled in transitively. `write()` correctly loops on partial writes.
+* **What it shows:** one owner per resource (the path string, the fd, the array, the lock), a Rule-of-Zero class built
+  from them that is non-copyable without saying so, cleanup proven by counting rather than by trusting prints, and a
+  silent destructor with a `close()` that reports errors.
