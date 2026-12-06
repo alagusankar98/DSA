@@ -71,3 +71,4 @@ resume/pdf/
 temp/
 
 __pycache__/
+.playwright-mcp/
