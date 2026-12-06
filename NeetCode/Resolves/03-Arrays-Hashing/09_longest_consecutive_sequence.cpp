@@ -8,9 +8,12 @@ int longestConsecutive(const std::vector<int>& nums) {
 
     int maxCount = 0;
     for(int num : numSet) {
-        if(!numSet.contains(num - 1)){
-            int count = 1;
-            while(numSet.contains(++num)) count++;
+        if(!numSet.contains(num - 1)) {
+            int count = 0;
+            while(numSet.contains(num)) {
+                num++;
+                count++;
+            }
             maxCount = std::max(maxCount, count);
         }
     }

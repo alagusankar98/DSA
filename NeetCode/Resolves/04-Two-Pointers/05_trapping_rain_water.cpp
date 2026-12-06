@@ -1,20 +1,20 @@
 int trap(const std::vector<int>& height) {
+    int maxLeft = 0;
+    int maxRight = 0;
     const int n = static_cast<int>(height.size());
     int left = 0;
     int right = n - 1;
-    int leftMax = std::numeric_limits<int>::min();
-    int rightMax = leftMax;
     int totalArea = 0;
 
     while(left < right) {
-        leftMax = std::max(leftMax, height[left]);
-        rightMax = std::max(rightMax, height[right]);
-
-        if(leftMax < rightMax) {
-            totalArea += (leftMax - height[left]);
+        if(height[left] < height[right]) {
+            // Left is the bottleneck
+            maxLeft = std::max(maxLeft, height[left]);
+            totalArea += (maxLeft - height[left]);
             left++;
         } else {
-            totalArea += (rightMax - height[right]);
+            maxRight = std::max(maxRight, height[right]);
+            totalArea += (maxRight - height[right]);
             right--;
         }
     }
