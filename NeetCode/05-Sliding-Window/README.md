@@ -93,6 +93,31 @@ while (right < n) {
     * **Map Confusion:** Initially struggled with how to track elements and defaulted to `unordered_map`, not realizing the hardware-level implications for small, fixed domains.
     * **Sliding Window Mechanics:** First instinct was to reset `right` backward upon finding a duplicate. The breakthrough was understanding that the window only needs to *shrink* from the `left` by jumping it past the old duplicate, leaving `right` exactly where it is to continue exploring.
 
+* **Re-solve (Dec 2026), day 1: the window restarted instead of sliding.** The first draft consumed unique characters, measured, then set `left = right` and wiped the counts. That throws away characters that could start the next window. Smallest failure, `"cacb"` (returns 2, answer 3):
+
+    | Step | `left` | `right` stops at | Window | Then |
+    | ---- | ---- | ---- | ---- | ---- |
+    | 1 | 0 | 2 (`c` repeats) | `ca` | `left = right = 2`, counts reset: the `a` at index 1 is lost |
+    | 2 | 2 | 4 (end) | `cb` | done: `acb` was never tried |
+
+    The fix that landed after a traced walkthrough was the shrink-from-the-left model: on a repeat, drop `s[left]` from the counts and `left++` **until the old copy is gone**, then add the new character. On `"abcbd"`, the second `b` forces both `a` and the first `b` out (the window is contiguous, so letting go of index 1 means letting go of everything left of it), leaving `cb`, then `cbd`. Correct, but it had two memory bugs and was 3.2× slower than this entry's index jump (12.4 vs 3.8 ms on a 5M-char string, `-O2`):
+    * **`s[right]` read at `right == n`:** the shrink loop ran after the inner loop had consumed the last character. On a `std::string` that reads the hidden `'\0'` and gets lucky; on a `string_view` over a buffer of exactly 3 chars, ASan reports `heap-buffer-overflow`. Check `right < n` before every read.
+    * **Signed `char` as an index:** byte `0xE9` (UTF-8 `é`) is negative as a `char`; UBSan: `index 18446744073709551593 out of bounds for type 'int [256]'`. Cast to `unsigned char` first (same lesson as `<cctype>` in the Two Pointers guide's Valid Palindrome).
+* **Re-solve, day 2: the index jump, and the stale index.** Rebuilt the jump from scratch: store `right + 1` (the next valid start) per character, and on a repeat move `left` there. It worked on `"abcabcd"` but failed on `"ccbbcc"`, which is this entry's "Ghost Character" trap met for real:
+
+    | `right` | char | stored next | `left` without `max` | Window | Problem |
+    | ---- | ---- | ---- | ---- | ---- | ---- |
+    | 3 | b | 3 | 3 | `b` | |
+    | 4 | c | **2** (old `c` at index 1) | **2**: moved backward | `bbc` | two `b`s let back in |
+
+    **The rule: `left` never moves backward**, so `left = max(left, next[c])`.
+    * **The follow-up question: if `max` leaves `left` where it is, why is `right - left + 1` still right?** Because a stale index means that character's last copy is already *outside* the window, so the new character isn't a duplicate inside it. Nothing needs removing; the window simply grows by one. Every lookup falls into one of two cases:
+        * **Live** (old copy inside the window): `left` jumps just past it, the window shrinks from the left.
+        * **Stale** (old copy before `left`): `left` stays, the window grows by one.
+
+        Either way `s[left..right]` holds no repeats, so its length is always a valid candidate. On `"ccbbcc"`: at `right = 4` the stored 2 is stale, `left` stays 3, window `bc`, length 2 (correct); at `right = 5` the stored 5 is live, `left` jumps to 5, window `c`.
+    * **Result:** correct on 20k fuzzed strings, as fast as the first solve (3.7 vs 3.6 ms), no inner loop. **The signed-`char` index came back a third time** (`const int idx = s[right];`): cast with `static_cast<unsigned char>` before indexing any 256-entry table.
+
 ### [3] Longest Repeating Character Replacement
 
 * **The Core Pattern:** Dynamic Window shifting to Fixed Window via Invariants. The master formula to check if a window is valid is: `[Length of Window] - [Count of Most Frequent Character] <= k`. In physical terms: `Total Letters - Popular Letters = Garbage Letters`. If `Garbage <= k`, the window is valid.

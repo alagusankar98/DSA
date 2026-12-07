@@ -1,23 +1,21 @@
 int lengthOfLongestSubstring(std::string_view s) {
-    int maxCount = 0;
     const int n = static_cast<int>(s.size());
     int left = 0;
     int right = left;
-    std::array<int, 256> alphabetFlags{};
-    
+    int maxCount = 0;
+    std::array<int, 256> stringIdxArray{};
 
     while(right < n) {
-        // Use right to consume unique characters
-        while((right < n) && alphabetFlags[s[right]] == 0) {
-            alphabetFlags[s[right]]++;
-            right++;
+        const int currentCharIdx = s[right];
+        if(stringIdxArray[currentCharIdx] != 0) {
+            // Already seen character
+            // Move left to next anchor
+            left = std::max(left, stringIdxArray[currentCharIdx]);
         }
 
-        maxCount = std::max(maxCount, (right - left));
-        while((left < right) && alphabetFlags[s[right]] != 0) {
-            alphabetFlags[s[left]]--;
-            left++;
-        }
+        maxCount = std::max(maxCount, (right - left + 1));
+        stringIdxArray[currentCharIdx] = right + 1;
+        right++;
     }
     return maxCount;
 }
