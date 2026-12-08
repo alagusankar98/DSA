@@ -56,8 +56,8 @@ fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
 **Carry-forward:**
 * **"Is the thing my handle points to still alive?"** A raw pointer, reference or iterator can't answer that
   (`CPP/01-RAII/README.md` §1.4). `std::weak_ptr::lock()` can. *(from 01-RAII)*
-* **Owners with custom cleanup:** `std::unique_ptr<T[]>` as the array member (RAII `[9]` Q2), and a custom deleter for
-  C handles like `DIR*` (`closedir`) or an fd, so helpers like the capstone's `open_fds` are RAII too. *(from 01-RAII)*
+* **`std::unique_ptr<T[]>`** as `Buffer`'s array member (RAII `[9]` Q2): not tried yet. (The custom-deleter half of
+  this item, `DIR*` with `closedir`, is done in `[2]`; an fd gets a class, not a `unique_ptr`.) *(from 01-RAII)*
 * **Deleting through a base-class pointer** (`unique_ptr<Base>` holding a `Derived`) needs a virtual destructor.
   → Object model.
 * **The atomic reference count:** what "thread-safe" does and doesn't mean for `shared_ptr`. → Concurrency.
@@ -81,6 +81,17 @@ fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
 * A skipped `closedir` leaks two things: an fd **and** the `DIR`'s heap buffer (~32 KB each here, measured) (`[1]`).
 * Freed memory goes back to `malloc` inside the process, not to the OS. Reading it usually doesn't crash and can still
   show the old value: the worst outcome, because nothing looks wrong (`[1]`).
+* **Free with the partner of whatever allocated:** `new` → `delete`, `new[]` → `delete[]`, `malloc`/`calloc`/`realloc`/
+  `strdup` → `free`, a C API's create → the release its man page names (`opendir` → `closedir`, `fopen` → `fclose`,
+  `getaddrinfo` → `freeaddrinfo`). Mixing them is UB (ASan: `alloc-dealloc-mismatch`). The **default deleter is only
+  for `new`** (i.e. `std::make_unique`) (`[2]`).
+* `unique_ptr`'s destructor = "if not null, call the deleter". The destructor decides *when*, the deleter *how*. Exactly
+  one deleter runs, and it must do the whole release (a custom deleter on a `new`-ed object must `delete` it itself) (`[2]`).
+* A deleter is anything callable as `d(p)`: return value ignored, must not throw (it runs in a `noexcept` destructor).
+  Empty struct with `operator() const` → `unique_ptr` stays 8 bytes; a function pointer → 16 (`[2]`).
+* In `decltype`, write `&f`: `decltype(f)` is a function type, which can't be a member. `decltype(&closedir)` also warns
+  (`-Wignored-attributes`, glibc's `__nonnull`); a struct deleter avoids both (`[2]`).
+* `unique_ptr` fits pointers. An fd or socket (`int`, where 0 is valid and "none" is -1) gets a small move-only class (`[2]`).
 
 ### My answer in 2–3 sentences
 
@@ -136,6 +147,77 @@ on every path, and not while someone still looks at it" lives only in the caller
 that rule into the type: `std::unique_ptr<Config> load_config(…)` says "you own this, and it's freed exactly once,
 automatically"; a `unique_ptr<DIR, …>` with `closedir` as its deleter can't skip it on a throw. That covers Q1, (a) and
 (b). (c), "is the object I'm watching still alive?", needs `shared_ptr` + `weak_ptr`.
+
+
+### [2] `unique_ptr` owning a C handle and a factory's object (`02_unique_ptr_owners.cpp`)
+
+**What was tested.** (A) Act 1's `count_short_names()` with the `DIR*` held by a `unique_ptr` whose deleter calls
+`closedir`, no manual `closedir` left; same 5 throws. (B) The deleter written two ways, a function pointer and an empty
+struct with `operator()`, plus the default deleter, compared by `sizeof`. (C) `load_config()` returning
+`std::unique_ptr<Config>` via `std::make_unique`, plus one `auto copy = cfg;`. (D) `opendir` on a directory that
+doesn't exist, so the `unique_ptr` holds `nullptr`. Read first: learncpp 22.1 and 22.5, cppreference's `Deleter`.
+
+| Q | My prediction | Actual | Verdict |
+| - | ------------- | ------ | ------- |
+| 1. A: fds and leaks | no leak report, `dir` is cleaned up on every path | fds 3 → 3, no LeakSanitizer report; the deleter ran 7 times (two counts + 5 throws) | **right** (fd numbers not predicted) |
+| 2. B: three sizes | default: just the pointer; function: pointer + deleter address; struct: no idea | function pointer **16**, struct **8**; the default deleter **didn't compile** on `DIR` | function **right**; struct missed; default: see below |
+| 3. C: `auto copy = cfg;` | two owners of one pointer would be wrong, so the copy operations are deleted | `error: use of deleted function 'std::unique_ptr<...>::unique_ptr(const std::unique_ptr<...>&)'` | **right** |
+| 4. D: deleter on `nullptr`? | the destructor only calls the deleter when the pointer isn't null | the printing deleter stayed silent for `/no/such/dir` | **right** (given away in a chat answer before the run) |
+| 5. warnings | none | 3: two `-Wignored-attributes` from `decltype(&::closedir)`, one unused variable | **wrong** |
+
+**The default deleter on `DIR` (Q2).** `std::unique_ptr<DIR>` stopped with `invalid application of 'sizeof' to
+incomplete type '__dirstream'`. The default deleter does `delete p`, and to compile a `delete` the compiler must know
+the type's size and destructor. glibc only *declares* `DIR`, never shows its layout, so `default_delete` refuses. That
+saved me by luck, not design: with a type it could see, it would have compiled and been wrong twice. `delete` frees
+memory but never closes the fd, and `opendir`'s `DIR` came from `malloc`. Checked with `int`: a `unique_ptr<int>`
+holding `malloc`'s pointer gives ASan's `alloc-dealloc-mismatch (malloc vs operator delete)`.
+
+**My wrong assumption: `malloc` and `new` are one family.** They aren't. `new` gets memory **and runs a constructor**;
+`delete` runs the destructor **and** frees; `malloc` gives raw bytes and `free` takes them back. Even if `new` calls
+`malloc` inside, mixing the pairs is UB. So a pointer a C/POSIX function hands me always gets a custom deleter that calls
+the release function **its man page names**, which isn't always the obvious opposite: `opendir`'s memory is `malloc`'d,
+yet the release is `closedir` (it closes the fd too); `getaddrinfo`'s list needs `freeaddrinfo`.
+
+**Destructor vs deleter (the confusion I named).** Two different things. `unique_ptr`'s destructor is fixed library
+code: *if the pointer isn't null, call the deleter*. The deleter is an object stored inside the `unique_ptr`, anything
+callable as `d(p)`. The default one, `std::default_delete<T>`, is **an empty struct with `operator()`**, not a function
+pointer. And there's a *third* party: the pointed-to object's own destructor (`~Config()`), which `delete` runs.
+`unique_ptr<DIR, …>` has no such destructor at all: `closedir` *is* the cleanup. Exactly one deleter runs, never the
+default and mine together, so mine does the whole release: `closedir` and stop (a `free` after it is a double free), but
+a custom deleter on a `new`-ed object must call `delete` itself.
+
+**Why 16 vs 8 (Q2).** A function-pointer deleter is data: the `unique_ptr` must store *which* function (8 more bytes)
+and call through it at runtime. An empty struct holds nothing, and its type already names the function at compile time,
+so it's stored in zero bytes (the empty base optimization) and the call can be inlined. `default_delete` is the same
+kind, so a plain `unique_ptr<Config>` is 8 bytes, the size of a raw pointer. (My file's struct line printed 16: it
+prints `sizeof(dirVariantFunction)`. With that fixed, 8.)
+
+**The warnings (Q5).** glibc declares `extern int closedir (DIR *__dirp) __nonnull ((1));`. A template argument can't
+carry that attribute, so `decltype(&::closedir)` warns that it was dropped. Harmless, but the build stays at 0 warnings:
+the fix was my own deleters, not a pragma. Related: `decltype(f)` without `&` is a *function type*,
+`int (DIR*)`, which can't be a data member (`invalidly declared function type`); in the constructor argument `f` and
+`&f` both work, since a function name used as a value becomes a pointer.
+
+**Q4, and why the null check matters.** That same `__nonnull` says `closedir` must never get null; a direct
+`closedir(nullptr)` warns (`-Wnonnull`) and this glibc returns -1. `delete nullptr` is guaranteed harmless; C cleanup
+functions make no such promise. `unique_ptr`'s check means a failed `opendir` needs no special case on the way out.
+
+**Smaller points from the review.**
+* `operator() const` promises not to change the *deleter's own members* (`this` is a pointer to `const`). It says
+  nothing about the argument: `DIR* dir` may still be closed; `const DIR*` would promise not to, and then `closedir`
+  wouldn't accept it. `unique_ptr` doesn't need the `const`, but a callable without it can't be called through a
+  `const` object (`no match for call to '(const D) (DIR*)'`), and an empty deleter has nothing to modify.
+* The three `DIR` owners in `main` closed in reverse declaration order (RAII `[4]`).
+* **Where `unique_ptr` stops:** it's built around a pointer with a null value. An fd or socket is an `int` where 0 is
+  valid and "none" is -1, so it gets a small move-only class (my `TempFile` minus the path). Rule: one release call on
+  one pointer → `unique_ptr` + a deleter, no class; an `int` handle, or a multi-step cleanup → a class.
+* No constructor to write: acquiring is the C factory's job (`opendir`, `fopen`); `unique_ptr`'s two-argument
+  constructor just takes ownership of what it returned. "Open or throw" in one place is a plain function returning the
+  `unique_ptr`.
+
+**The lesson.** One line of type replaces RAII's hand-written owner class: the destructor, deleted copies, the null
+check, `get()` / `release()` / `reset()`. What I still choose is the deleter, and the rule for it is the allocator's
+partner, taken from the man page, as an empty struct so it costs nothing.
 
 ---
 
