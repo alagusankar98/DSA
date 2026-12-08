@@ -2,19 +2,17 @@ int maxArea(const std::vector<int>& height) {
     const int n = static_cast<int>(height.size());
     int left = 0;
     int right = n - 1;
-    int maxArea = 0;
+    int maxWater = 0;
 
     while(left < right) {
-        const int width = (right - left);
-
-        if(height[right] < height[left]) {
-            maxArea = std::max(maxArea, (width * height[right]));
-            right--;
-        } else {
-            maxArea = std::max(maxArea, (width * height[left]));
+        if(height[left] < height[right]) {
+            // Left is the bottleneck
+            maxWater = std::max(maxWater, ((right - left) * height[left]));
             left++;
+        } else {
+            maxWater = std::max(maxWater, ((right - left) * height[right]));
+            right--;
         }
     }
-
-    return maxArea;
+    return maxWater;
 }

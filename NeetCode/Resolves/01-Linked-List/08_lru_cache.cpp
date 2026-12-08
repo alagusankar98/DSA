@@ -10,43 +10,42 @@ class Node {
 };
 class LRUCache {
 private:
-    Node* dummyHead_;
-    Node* dummyTail_;
-    std::size_t maxSize_;
-    std::unordered_map<int, Node*> nodeMap_;
+    Node* m_dummyHead;
+    Node* m_dummyTail;
+    std::size_t m_maxSize;
+    std::unordered_map<int, Node*> m_nodeMap;
 
     void removeNode(Node* node) {
-        Node* nextNode = node->next;
         Node* prevNode = node->prev;
+        Node* nextNode = node->next;
         prevNode->next = nextNode;
         nextNode->prev = prevNode;
     }
 
     void insertAtHead(Node* node) {
-        Node* nextNode = dummyHead_->next;
-        dummyHead_->next = node;
-        nextNode->prev = node;
-        node->prev = dummyHead_;
+        Node* nextNode = m_dummyHead->next;
         node->next = nextNode;
+        node->prev = m_dummyHead;
+        m_dummyHead->next = node;
+        nextNode->prev = node;
     }
 
     Node* evictIfFullOrReturnTail() {
-        if(nodeMap_.size() != maxSize_) return nullptr;
+        if(m_nodeMap.size() != m_maxSize) return nullptr;
 
-        Node* tailNode = dummyTail_->prev;
+        Node* tailNode = m_dummyTail->prev;
         removeNode(tailNode);
-        nodeMap_.erase(tailNode->key);
-        return tailNode;
+        m_nodeMap.erase(tailNode->key);
+        return tailNode; 
     }
 public:
     LRUCache(int capacity) {
         assert(capacity != 0);
-        dummyHead_ = new Node();
-        dummyTail_ = new Node();
-        dummyHead_->next = dummyTail_;
-        dummyTail_->prev = dummyHead_;
-        maxSize_ = static_cast<int>(capacity);
-        nodeMap_.reserve(maxSize_);
+        m_dummyHead = new Node();
+        m_dummyTail = new Node();
+        m_dummyHead->next = m_dummyTail;
+        m_dummyTail->prev = m_dummyHead;
+        m_maxSize = static_cast<std::size_t>(capacity);
     }
 
     LRUCache (const LRUCache&) = delete;
@@ -54,7 +53,7 @@ public:
     
     int get(int key) {
         int returnVal = -1;
-        if(auto it = nodeMap_.find(key); it != nodeMap_.end()){
+        if(auto it = m_nodeMap.find(key); it != m_nodeMap.end()) {
             returnVal = it->second->val;
             removeNode(it->second);
             insertAtHead(it->second);
@@ -63,24 +62,22 @@ public:
     }
     
     void put(int key, int value) {
-
-        if(auto it = nodeMap_.find(key); it != nodeMap_.end()){
+        if(auto it = m_nodeMap.find(key); it != m_nodeMap.end()) {
             it->second->val = value;
             removeNode(it->second);
             insertAtHead(it->second);
         } else {
             Node* newNode = evictIfFullOrReturnTail();
             if(!newNode) newNode = new Node();
-            newNode->val = value;
             newNode->key = key;
-            nodeMap_[newNode->key] = newNode;
+            newNode->val = value;
+            m_nodeMap[newNode->key] = newNode;
             insertAtHead(newNode);
         }
-        
     }
 
-    ~LRUCache(){
-        Node* current = dummyHead_;
+    ~LRUCache() {
+        Node* current = m_dummyHead;
 
         while(current) {
             Node* nodeToDelete = current;
