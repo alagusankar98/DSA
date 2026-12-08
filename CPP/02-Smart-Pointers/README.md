@@ -54,10 +54,11 @@ it (a double free); **(c)** an observer keeps the pointer after the owner freed 
 fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
 
 **Carry-forward:**
-* **"Is the thing my handle points to still alive?"** A raw pointer, reference or iterator can't answer that
-  (`CPP/01-RAII/README.md` §1.4). `std::weak_ptr::lock()` can. *(from 01-RAII)*
 * **`std::unique_ptr<T[]>`** as `Buffer`'s array member (RAII `[9]` Q2): not tried yet. (The custom-deleter half of
   this item, `DIR*` with `closedir`, is done in `[2]`; an fd gets a class, not a `unique_ptr`.) *(from 01-RAII)*
+* **`std::enable_shared_from_this`:** an object that needs a `shared_ptr` to *itself* (to register itself, or hand
+  itself to a callback). `std::shared_ptr<T>(this)` is `[3]`'s two-control-blocks bug in disguise; the fix inherits
+  from `std::enable_shared_from_this<T>` and calls `shared_from_this()`. Needs inheritance, not covered yet. → Object model.
 * **Deleting through a base-class pointer** (`unique_ptr<Base>` holding a `Derived`) needs a virtual destructor.
   → Object model.
 * **The atomic reference count:** what "thread-safe" does and doesn't mean for `shared_ptr`. → Concurrency.
@@ -103,6 +104,18 @@ fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
   creates no `shared_ptr`, so no count change. Take `const&`, or better a plain `T&`, unless the function keeps a copy (`[3]`).
 * ASan only checks code compiled with `-fsanitize`. A freed object read inside `libstdc++.so` (e.g. `std::cout << s`)
   shows up as a `SEGV on unknown address`, not as use-after-free (`[3]`).
+* Two objects holding `shared_ptr`s to each other never reach count 0: no destructor, a leak. Make one direction (the
+  back-pointer, the observer) a `weak_ptr` (`[4]`).
+* A `weak_ptr` adds to the **weak** count only: it doesn't keep the object alive, only the control block. Use it with
+  `if (auto p = w.lock()) { … }`: **one** step that checks and pins the object for the whole block. `expired()` then
+  `lock()->` is two steps, and the object can die between them (`[4]`).
+* Count 0 *is* destruction: `reset()` on the last owner runs the destructor on that line. A `lock()`ed copy is an owner,
+  so it holds the object past the original owner's `reset()` (`[4]`).
+* `make_shared` + a surviving `weak_ptr`: the object is destroyed at count 0, but its **memory** (same allocation as
+  the control block) is freed only when the last `weak_ptr` goes. With `new`, the object's memory goes at count 0 and
+  only the small block lingers. Big object + long-lived `weak_ptr` → prefer `new` (`[4]`).
+* LeakSanitizer is conservative: a stale copy of a pointer left in a register or on `main`'s stack counts as "still
+  reachable". Build the thing that should leak in its own function (`[4]`).
 
 ### My answer in 2–3 sentences
 
@@ -301,6 +314,74 @@ buffer (15 here), hence its extra 21-byte allocation.
 handle, a control-block allocation (one with `make_shared`, two without), and a count update on every copy and
 destruction, atomic once threads exist. The count is only shared if it's *copied* from an existing `shared_ptr`; a
 second one built from the raw pointer is just `[1]`'s double free in a new form.
+
+
+### [4] `weak_ptr`: breaking a cycle, "is it still alive?", and what a weak reference keeps (`04_weak_ptr.cpp`)
+
+**What was tested.** (A) Two `Node`s holding `shared_ptr`s to each other, built in their own function. (B) The same
+pair with `weak_ptr` partners, plus one `lock()`. (C) `[1]`'s case c rewritten: the owner is a `shared_ptr<Config>`,
+the `Watcher` holds a `weak_ptr<Config>`, and the owner lets go (here, by its scope ending; `owner.reset()` is the
+same). (D) `make_shared` vs `new`, each with a `weak_ptr` still alive after `reset()`, with the assistant's helper
+printing every allocation and free by address. Read first: learncpp 22.7, cppreference's `weak_ptr`.
+
+| Q | My prediction | Actual | Verdict |
+| - | ------------- | ------ | ------- |
+| 1. cycle | counts 2 and 2; both leak; at first "2 × 48 bytes", then "more, the strings aren't destroyed either" | 2 and 2; no destructor; LeakSanitizer: **168 bytes in 4 allocations** (2 × 64 blocks, 2 × 20 string buffers), all *indirect* | **right**, including the strings |
+| 2. weak pair | counts 1 and 1 (a `weak_ptr` doesn't touch the strong count); `obj1Partner` dies first, then obj2, then obj1 | 1 and 1; 1 and 2 after the `lock()`; that order, proven by the free addresses | **right** |
+| 3. C1, C3 | the port, then "gone"; `weak_ptr` doesn't own, so it must be upgraded with `lock()`, which fails when it's dead | exactly that; C3 not run in my file (error checked in scratch) | **right**; the *why* of C3 goes one step further (below) |
+| 4. C2 | "reset just lowers the count to 0, but the object is still alive?" | not in my file; scratch run: with a `lock()`ed copy the count goes 2 → 1 and the `Config` lives; without one it's destroyed at the reset | **wrong** |
+| 5. who frees the memory | no idea | `make_shared`: the 1016 bytes are freed at "end of scope", not at "reset". `new`: the 1000 bytes at "reset", the 24-byte block at "end of scope" | — |
+
+**Q1: why "indirect", and why its own function.** A *direct* leak is a block nothing points to. Here each block is
+pointed to by the other (the cycle), so LeakSanitizer reports all four as *indirect*: lost, but referenced from
+another lost block. Each `make_shared` block is 64 bytes: a 16-byte control block plus a 48-byte `Node` (a 32-byte
+`std::string` and a 16-byte `shared_ptr`). Each name is 19 characters, over the string's inline 15, so each has its own
+20-byte heap buffer that leaks with it. Why the cycle had to be built in its own function: written inside `main`, the
+same cycle gave **no report at all** (checked in scratch). LeakSanitizer is *conservative*: it scans the stack and
+registers for anything that looks like a pointer, and stale copies of `a` and `b` left in `main`'s frame still look
+like live references at exit. In a separate function, that frame is gone and overwritten by the time it scans.
+
+**Q2: the order, read from the addresses.** Both nodes had the same name, so the two `Destroyed` lines can't be
+told apart; the frees can. Locals die in reverse: `obj1Partner` (a `lock()`ed copy of obj2) first, taking obj2's count
+2 → 1; then `obj2`, count 0, `Destroyed`, its string freed; then `obj1`, `Destroyed`. And only *then* is obj2's
+**block** freed, because obj1's `partner` was a `weak_ptr` to obj2 and kept obj2's control block (and with
+`make_shared`, its memory) alive until obj1 died. Same effect as Q5, seen a step early.
+
+**Q3: why `weak_ptr` has no `->` (C3: `base operand of '->' has non-pointer type 'std::weak_ptr<Config>'`).** Right:
+it doesn't own, so the object may already be dead. The further step: even a check doesn't make `->` safe, because the
+object could die **between** the check and the use. `lock()` solves both at once: it returns a `shared_ptr`, empty
+if the object is dead, and if not, it is a new owner that **pins** the object alive for as long as it exists. So the
+idiom is one step: `if (auto p = w.lock()) { use p }`. My `report()` does it in two: `if (!watched.expired())`, then
+`watched.lock()->port`. With one thread that's fine; if the object dies between the two lines (another thread, or code
+in between like C2), the second `lock()` returns an empty `shared_ptr` and `->` dereferences null.
+
+**Q4: count 0 *is* destruction.** There's no state where the count is 0 and the object is alive: the moment the last
+owner lets go, the destructor runs, on that line. What decides C2 is whether the watcher is itself an owner at that
+moment (scratch run):
+* Holding `auto p = watched.lock()`: the count is **2** (owner + `p`). `owner.reset()` takes it to 1; the `Config`
+  lives, the port prints 6379, and `~Config` runs at the end of the `if`, when `p` dies.
+* Only having checked `expired()`: the count is **1**. `owner.reset()` destroys the `Config` right there, and a later
+  `lock()` returns `nullptr`.
+That's the whole reason `lock()` hands back an owner rather than a raw pointer.
+
+**Q5: what a `weak_ptr` keeps alive.** A `weak_ptr` adds to the control block's **weak** count (the second count from
+`[3]`'s Q2), never the strong one. At strong count 0 the object is destroyed; the control block stays until the weak
+count is 0 too, because every `weak_ptr` must still be able to read "the count is 0" from it.
+* `new` + `shared_ptr`: two allocations. At "reset" the object's 1000 bytes are freed; only the 24-byte block waits
+  for the `weak_ptr` ("end of scope").
+* `make_shared`: one 1016-byte allocation holds both. At "reset" the object is destroyed (its destructor runs), but one
+  allocation can't be half-freed, so all 1016 bytes stay until the `weak_ptr` dies.
+* The trade-off: `make_shared` saves an allocation, but a long-lived `weak_ptr` to a big object holds its whole
+  memory. (`Big` had no printing destructor in my file, so only the frees show; the destructor runs at "reset" in both.)
+
+**Smaller points.** Task C was done with a scope end rather than `owner.reset()`: same effect, the last owner went.
+C2 and C3 aren't in my file; their results above are from the assistant's scratch run of the same logic.
+`make_shared<Config>("cache", 6379)` works on an aggregate because C++20 allows `( )` initialisation of aggregates.
+
+**The lesson.** `weak_ptr` is the answer to `[1]`'s case c and RAII's "is my handle still alive?": it can't keep the
+object alive and can't be dereferenced, only asked, through `lock()`, for a temporary owner. Use it for the direction
+that shouldn't own (a back-pointer, an observer, a cache entry), which also breaks cycles. And it isn't free: it keeps
+the control block, and with `make_shared`, the object's memory.
 
 ---
 
