@@ -92,6 +92,17 @@ fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
 * In `decltype`, write `&f`: `decltype(f)` is a function type, which can't be a member. `decltype(&closedir)` also warns
   (`-Wignored-attributes`, glibc's `__nonnull`); a struct deleter avoids both (`[2]`).
 * `unique_ptr` fits pointers. An fd or socket (`int`, where 0 is valid and "none" is -1) gets a small move-only class (`[2]`).
+* A `shared_ptr` is **two pointers** (16 bytes): one to the object, one to the **control block** on the heap, which holds
+  the counts (strong and weak) and how to destroy the object. Copies share the block; the last strong owner destroys
+  the object (`[3]`).
+* `make_shared`: **one** allocation (control block + object side by side, 48 bytes for a 32-byte `Tracer`).
+  `shared_ptr<T>(new T)`: **two** (the object, then a 24-byte control block) (`[3]`).
+* Each `shared_ptr` **built from a raw pointer** starts a new control block. Two from the same pointer = two counts of
+  1, two deletes. Build the first one with `make_shared` and copy *that* (`[3]`).
+* A by-value `shared_ptr` parameter: +1 on entry, −1 and a "was that the last?" check on exit. A `const&` parameter
+  creates no `shared_ptr`, so no count change. Take `const&`, or better a plain `T&`, unless the function keeps a copy (`[3]`).
+* ASan only checks code compiled with `-fsanitize`. A freed object read inside `libstdc++.so` (e.g. `std::cout << s`)
+  shows up as a `SEGV on unknown address`, not as use-after-free (`[3]`).
 
 ### My answer in 2–3 sentences
 
@@ -218,6 +229,78 @@ functions make no such promise. `unique_ptr`'s check means a failed `opendir` ne
 **The lesson.** One line of type replaces RAII's hand-written owner class: the destructor, deleted copies, the null
 check, `get()` / `release()` / `reset()`. What I still choose is the deleter, and the rule for it is the allocator's
 partner, taken from the man page, as an empty struct so it costs nothing.
+
+
+### [3] `shared_ptr`: the count, the control block, and what a copy costs (`03_shared_ptr_counts.cpp`)
+
+**What was tested.** A `Tracer` (prints on construction and destruction) made with `make_shared`, then shared with a
+registry `vector` and a nested-scope copy, printing `use_count()` after each step: `[1]`'s case b (registry + caller)
+redone with shared ownership. Then `sizeof` of a raw pointer, `unique_ptr` and `shared_ptr`; heap allocations of
+`shared_ptr<Tracer>(new Tracer)` vs `make_shared<Tracer>` (counted by a replaced `operator new`, the assistant's
+measuring helper); `use_count()` inside a by-value and a by-`const&` parameter; and two `shared_ptr`s each built from
+the same raw pointer. Read first: learncpp 22.6, cppreference's implementation notes.
+
+| Q | My prediction | Actual | Verdict |
+| - | ------------- | ------ | ------- |
+| 1. counts | 1 → 2 (registry) → 3 (copy) → 2 → 1 (clear); 2 / 1 around the second block; 1 after the calls | exactly that | **right** |
+| 2. sizes | raw 8, `unique_ptr` the same (no custom deleter), `shared_ptr` "the pointer plus a control block" | 8, 8, **16** | **right** numbers; the reason needs a fix (below) |
+| 3. allocations | `make_shared` fewer, the object and control block together; `new` + `shared_ptr` a separate one for the control block; unsure if the pointer is moved or copied | `new`: **32 + 24**; `make_shared`: **one 48** | **right**; the side question answered below |
+| 4. by value vs `const&` | `const&` prints 1, but "since it can't modify, is it a `weak_ptr`?"; by value 2, back to 1 on exit | 1 and 2 | **right** counts; the `weak_ptr` guess **wrong** |
+| 5. two from one raw pointer | both counts 1, each unaware of the other; ASan says heap-use-after-free, the second destructor touching the first's freed object | counts 1 and 1 (checked separately); `Deleted Raw Tracer` once, then ASan **`SEGV on unknown address`** inside `~Tracer` | **right** model and order; **wrong** name, for a reason worth knowing |
+
+**Q2: the control block isn't *inside* the `shared_ptr`.** If it were, each copy would have its own count and nothing
+would be shared. The 16 bytes are **two pointers**: one to the object (what `get()` returns) and one to the control
+block, which lives on the heap where every copy can reach it. The control block holds the strong count (`use_count()`),
+the weak count (for `weak_ptr`: next experiment) and how to destroy the object. `unique_ptr` needs none of that: one
+owner, no count.
+
+**Q3: what the 24 and the 48 are.** `sizeof(Tracer)` is 32 (just its `std::string`; short names fit inside it with no
+heap buffer of their own).
+* `shared_ptr<Tracer>(new Tracer("n"))`: `new` allocated the 32-byte `Tracer` first, *then* the `shared_ptr`
+  constructor allocated a separate **24-byte control block**. In libstdc++ that's 8 bytes for a vtable pointer (how to
+  destroy the object is chosen at runtime), two 4-byte counts, and an 8-byte pointer to the object.
+* `make_shared<Tracer>("m")`: **one** 48-byte allocation: 16 bytes of control block (the vtable pointer and the two
+  counts; no separate object pointer, since the object sits right after it) and the 32-byte `Tracer` itself.
+* The side question: the object is neither moved nor copied. A `shared_ptr` built from `new` just stores the 8-byte
+  address it was given; the `Tracer` stays where `new` put it.
+* Why it matters: one allocation instead of two, and the counts sit next to the object, so touching both is one cache
+  neighbourhood instead of two. (The cost of `make_shared`'s single block comes with `weak_ptr`: next experiment.)
+
+**Q4: `const std::shared_ptr<T>&` is not a `weak_ptr`.** A reference creates no new `shared_ptr` at all; the function
+uses the caller's, so the count doesn't move. That's all. And the `const` applies to the *`shared_ptr`* (the function
+can't `reset()` or reassign it), not to the `Tracer`: it could still change the `Tracer` through it. (`shared_ptr<const
+Tracer>` is the type that protects the object.) `weak_ptr` is a separate type that doesn't keep the object alive at
+all: experiment `04`.
+
+**Q4: what the by-value call costs.** A copy on entry (+1 on the count) and a destruction on exit (−1, then "was that
+the last one?"). Measured in the `-O2` machine code: libstdc++ first checks a glibc flag, `__libc_single_threaded`.
+With only one thread it does a plain `addl $0x1`; once any thread exists it uses `lock addl` / `lock xadd`, **atomic**
+instructions, because another thread could be copying the same `shared_ptr` at that moment. So: by value only when the
+function keeps its own copy (stores it, hands it to a thread); otherwise `const&`, or better, a plain `Tracer&` /
+`Tracer*` when the function only uses the object and has nothing to do with who owns it. (What "thread-safe" does and
+doesn't mean for `shared_ptr`: → Concurrency.)
+
+**Q5: the model was right, the name wasn't, and the reason is about ASan.** Each `shared_ptr` built from a raw
+pointer starts its **own** control block, so the two counts are 1 and 1 and neither knows about the other. Right too:
+the second-declared one is destroyed first, deletes the `Tracer` (`Deleted Raw Tracer` printed once), and the other
+then runs `~Tracer` on freed memory. In `[1]` that read was reported as heap-use-after-free. Here it was a **SEGV on
+an unknown address**, inside `fwrite`, because the freed string was read by `std::cout << name`, and that `operator<<`
+lives in `libstdc++.so`, which wasn't compiled with ASan. ASan only checks code built with `-fsanitize`, so the read
+went through unchecked, and the string's data pointer was by then garbage (`0x6300000a`), most likely overwritten by
+the allocator's bookkeeping after the free. Checked in scratch: the same double owner with `printf("%s", name.c_str())`
+(inline, instrumented code) is reported as heap-use-after-free; with `std::cout << name`, as SEGV. **Fix:** never build
+two `shared_ptr`s from one raw pointer; create the first with `make_shared` (no raw pointer ever exists) and copy it.
+* The `try`/`catch` around E caught nothing: a memory error isn't a C++ exception.
+
+**Smaller points.** `"Deleted Tracer Object"` never printed: E's crash ended the program before `main`'s last owner
+was destroyed. The `Tracer` constructor takes `std::string_view` without `#include <string_view>` (it compiles
+because `<string>` happens to include it). `"Unique Tracer Object"` is 20 characters, too long for the string's inline
+buffer (15 here), hence its extra 21-byte allocation.
+
+**The lesson.** Shared ownership is a counter on the heap that every copy points to, and it costs: 16 bytes per
+handle, a control-block allocation (one with `make_shared`, two without), and a count update on every copy and
+destruction, atomic once threads exist. The count is only shared if it's *copied* from an existing `shared_ptr`; a
+second one built from the raw pointer is just `[1]`'s double free in a new form.
 
 ---
 
