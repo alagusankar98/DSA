@@ -74,6 +74,14 @@ fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
 
 *(Rules and a cheat sheet, filled in as I learn.)*
 
+* A raw `T*` says nothing about ownership: `Config* load_config()` and `Config* watched` have the same type, one must be
+  deleted exactly once, the other never (`[1]`).
+* `delete p` is two steps: run the destructor (which reads and writes the object), then free the memory. A second
+  `delete` fails in the **destructor first**, so ASan may call it *heap-use-after-free*, not *double-free* (`[1]`).
+* A skipped `closedir` leaks two things: an fd **and** the `DIR`'s heap buffer (~32 KB each here, measured) (`[1]`).
+* Freed memory goes back to `malloc` inside the process, not to the OS. Reading it usually doesn't crash and can still
+  show the old value: the worst outcome, because nothing looks wrong (`[1]`).
+
 ### My answer in 2–3 sentences
 
 *(Interview answers to the questions at the top. I attempt each one first; where the sessions already showed it, the
@@ -84,6 +92,50 @@ answer is written from there. Each note says what came from my attempt and what 
 ## 3. Experiments & Lessons
 
 *(One `### [N] Name` block per `.cpp` file or drill: what I tested, my prediction, what actually happened, why, and the lesson.)*
+
+### [1] Anchor: who frees a pointer a factory hands back? (`01_anchor_demo.cpp`, the assistant's demo)
+
+**What it tests.** A *factory* is a function that creates something and hands back a pointer the caller must free
+(`fopen`, `opendir`, `deserialize`). Act 1 takes my capstone's `opendir` / `closedir` pattern and adds a rule that
+throws inside the loop, so `closedir` is skipped; it runs 5 times and counts open fds before and after. Act 2 is
+`Config* load_config(host, port)`, which returns `new Config{…}`, misused three ways: (a) nobody deletes it; (b) a
+registry and the caller both delete it; (c) a `Watcher` keeps a copy of the pointer and reads it after the delete.
+
+| Q | My prediction | Actual | Verdict |
+| - | ------------- | ------ | ------- |
+| 1. fds after 5 throws | before + number of throws, one fd left open per skipped `closedir` | 3 → 8 | **right** |
+| 2. case a | finishes normally; ASan reports the leak after the program ends | `main: returning normally`, then LeakSanitizer: 40 bytes in 1 object (the `Config`) **plus 164 080 bytes in 5 objects** | **right**; the second leak is Act 1's (below) |
+| 3. case b | the second delete segfaults (an "unauthorized write"); ASan says *double free* | ASan: **heap-use-after-free**, a **READ** of 8 bytes inside `std::string`'s destructor | **wrong** name and wrong reason |
+| 4. case c | maybe no crash, since it's only a read; old value or garbage depending on whether the OS gave the slot to someone else; UB either way | under ASan: abort, **heap-use-after-free**, READ of size 4 at `Watcher::report()`. Without ASan (`-O2`, measured): prints `port 6379` again and exits 0 | **half**: right without ASan, wrong under it; the "OS" part is wrong |
+| 5. does `Config*` say "delete me once"? | no: a `Config*` can be a new owned object or just a pointer to someone else's, and the declaration can't tell | (a design question) | **right** |
+
+**Why, for each miss:**
+* **Q2, the extra 164 KB.** `opendir` doesn't only open an fd; it also `malloc`s a `DIR` with a read buffer (about
+  32 KB each here, 5 × 32 816 bytes). `closedir` frees both. So Act 1's skipped `closedir` leaked **two** resources per
+  call: an fd (Q1) and heap memory, which LeakSanitizer reported at exit next to case a's `Config`.
+* **Q3, the name.** `delete cfg` is two steps: run `~Config()` (which runs `~string()` on `host`), *then* give the
+  40 bytes back to `malloc`. At the registry's second `delete`, step 1 runs first, on a dead object: `~string()` reads
+  its own data pointer to decide whether it has a heap buffer to free. That **read** is what ASan catches, so it's
+  reported as use-after-free before the free is ever tried. With a `struct` of only `int`s (nothing for the destructor
+  to read), the same double delete is reported as `attempting double-free` (checked in scratch).
+* **Q3, the reason.** Not an "unauthorized" access: freed memory still belongs to my process, so the OS sees nothing
+  wrong. The plain `-O2` build did segfault (exit 139), but most likely because `free` writes its own bookkeeping
+  pointer into the first bytes of the freed block, exactly where `std::string` keeps its data pointer; the second
+  `~string()` then tried to free that bookkeeping pointer.
+* **Q4, under ASan.** ASan checks reads as well as writes, so "it's only a read" doesn't save it.
+* **Q4, without ASan.** Right that it's UB and may print the old value, which it did. But `delete` returns memory to
+  the allocator inside my process, not to the OS; the slot gets reused only when a later `new` of a similar size asks
+  for it. Nothing did, and `port` sits at offset 32, past where `free`'s bookkeeping writes, so 6379 survived. A clean
+  run with the old value is the worst outcome: the bug is there and nothing shows it.
+* **Q5, the example.** The idea was right; the snippet had a slip: `int b = new int(0);` doesn't compile (`new`
+  gives an `int*`). The intended picture: `int b = 0; int* c = &b;` (a non-owning pointer, never delete it) vs
+  `int* d = new int(b);` (an owning one, delete it once). Same type, opposite duties.
+
+**The lesson.** All four failures have one root: the type `Config*` (or `DIR*`) carries no ownership, so "free it once,
+on every path, and not while someone still looks at it" lives only in the caller's memory. A smart pointer moves
+that rule into the type: `std::unique_ptr<Config> load_config(…)` says "you own this, and it's freed exactly once,
+automatically"; a `unique_ptr<DIR, …>` with `closedir` as its deleter can't skip it on a throw. That covers Q1, (a) and
+(b). (c), "is the object I'm watching still alive?", needs `shared_ptr` + `weak_ptr`.
 
 ---
 
