@@ -35,7 +35,108 @@
 //   Q5. D: how many memset calls in each function? Why would make_unique<char[]>(n) do any extra work?
 //
 // PREDICTION:
-//
-//
-// ACTUAL:
-//
+// Q1. Destructor is not needed since unique_ptr's default destructor frees each node
+// 
+// Q2: Exactly the same
+// Q3: Exactly the same since default destructor is used and member takes up same space?
+// No idea on others
+// ACTUAL (Dec 8; 0 warnings, clean under ASan/UBSan):
+//   Q1. A1 isn't in this file; the assistant's scratch run of this Buffer with both copy members removed:
+//       "error: use of deleted function 'Buffer::Buffer(const Buffer&)'" / "note: 'Buffer::Buffer(const Buffer&)' is
+//       implicitly deleted because the default definition would be ill-formed". Written in A2: copy constructor and
+//       copy assignment; no destructor.
+//   Q2. a: "aaa" / "baa"; b: "aaa" / "caa"; c: "aaa"; d: "std::bad_alloc" then "zzzz". Same as 07, strong guarantee held.
+//   Q3. sizeof(Buffer) = 16, the same as 07's char* + size_t (16).
+//   Q4. C isn't in this file; scratch run: compiles with 0 warnings, then at scope end
+//       "AddressSanitizer: alloc-dealloc-mismatch (operator new [] vs operator delete)".
+//   Q5. D, scratch run at -O2: make_unique<char[]>(n) + memset -> 2 memset calls; make_unique_for_overwrite -> 1.
+
+#include <iostream>
+#include <string>
+#include <memory>
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+#include <new>
+#include <memory>
+bool fail_next_alloc = false;
+
+std::unique_ptr<char[]> alloc(std::size_t n) {
+    if(fail_next_alloc) {
+        fail_next_alloc = false;
+        throw std::bad_alloc();
+    }
+    std::unique_ptr<char[]> ptr = std::make_unique<char[]>(n);
+    return ptr;
+}
+
+class Buffer {
+    private:
+        std::unique_ptr<char[]> head_;
+        std::size_t size_;
+    public:
+        Buffer(std::size_t n, char fill) : head_(alloc(n)), size_(n) {
+            for(std::size_t i = 0; i < n; i++){
+                head_.get()[i] = fill;
+            }
+        }
+
+        std::size_t size() const {
+            return size_;
+        }
+
+        const char& operator[](std::size_t i) const {
+            return *(head_.get() + i);
+        }
+
+        char& operator[](std::size_t i) {
+            return *(head_.get() + i);
+        }
+
+        Buffer(const Buffer& buf) : head_(alloc(buf.size())), size_(buf.size()) {
+            for(std::size_t i = 0; i < buf.size(); i++) {
+                head_.get()[i] = buf[i];
+            }
+        }
+
+        Buffer& operator=(const Buffer& buf) {
+            Buffer bufCopy(buf);
+            std::swap(bufCopy.head_, head_);
+            std::swap(bufCopy.size_, size_);
+            return *this;
+        }
+
+        void print() const {
+            for(std::size_t i = 0; i < size_; i++) {
+                std::cout << head_[i];
+            }
+            std::cout << std::endl;
+        }
+};
+
+int main() {
+    //   a. Buffer a(3,'x'); Buffer b = a; change b[0]. Print both: a must be unchanged.
+    Buffer a(3,'a');
+    Buffer b = a; // Copy Constructor
+    b[0] = 'b';
+    a.print();
+    b.print();
+    //   b. Buffer c(5,'y'); c = a; then change a[0]. Print both: c must be unchanged.
+    Buffer c(5,'y');
+    c = a; // Copy Assignement operator
+    c[0] = 'c';
+    a.print();
+    c.print();
+    //   c. a = a; print a.
+    a = a;
+    a.print();
+    //   d. Buffer d(4,'z'); set fail_next_alloc = true; try { d = a; } catch the bad_alloc; print d: still "zzzz".
+    Buffer d(4,'z');
+    fail_next_alloc = true;
+    try { 
+        d = a; 
+    } catch (const std::exception& ex) {
+        std::cerr << ex.what() << std::endl;
+    }
+    d.print();
+}

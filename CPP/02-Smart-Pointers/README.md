@@ -54,8 +54,6 @@ it (a double free); **(c)** an observer keeps the pointer after the owner freed 
 fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
 
 **Carry-forward:**
-* **`std::unique_ptr<T[]>`** as `Buffer`'s array member (RAII `[9]` Q2): not tried yet. (The custom-deleter half of
-  this item, `DIR*` with `closedir`, is done in `[2]`; an fd gets a class, not a `unique_ptr`.) *(from 01-RAII)*
 * **`std::enable_shared_from_this`:** an object that needs a `shared_ptr` to *itself* (to register itself, or hand
   itself to a callback). `std::shared_ptr<T>(this)` is `[3]`'s two-control-blocks bug in disguise; the fix inherits
   from `std::enable_shared_from_this<T>` and calls `shared_from_this()`. Needs inheritance, not covered yet. → Object model.
@@ -69,7 +67,85 @@ fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
 
 ## 1. Core Fundamentals
 
-*(Filled in as I learn: concepts first, then what the compiler generates, then what it costs in hardware.)*
+One story: a raw pointer can't say who frees it, and each smart pointer fixes one way that goes wrong. Each section
+is the pain, the fix, how to use it, and what it costs, with the file where I did it.
+
+### 1.1 The pain: a raw pointer carries no ownership
+
+A function that creates something and hands back a pointer (a *factory*: `fopen`, `opendir`, my `load_config`) leaves
+the caller three jobs: free it, free it exactly once, and never touch it after it's freed. `Config*` says none of that;
+the same type is used for "you must delete this" and "never delete this". In `[1]` each job failed once:
+
+| What went wrong | Case in `[1]` | The fix |
+| --------------- | ------------- | ------- |
+| nobody freed it; a throw skipped `closedir` | (a), Act 1 | one owner that frees automatically: `unique_ptr` (1.2) |
+| two places freed it | (b) registry + caller | if both really need it: shared ownership, `shared_ptr` (1.3) |
+| a looker used it after it was freed | (c) the watcher | a looker that can ask "still alive?": `weak_ptr` (1.4) |
+
+### 1.2 `unique_ptr`: exactly one owner, written in the type
+
+**Fixes** (a) and Act 1. `std::unique_ptr<Config> load_config()` says "you own this, and it's freed exactly once,
+automatically". The `unique_ptr`'s destructor frees it on every path: return, throw, scope end. It can't be copied (a
+second owner is a compile error), which is how it rules out (b).
+
+**How I used it:**
+* Objects from `new`: create with `std::make_unique<T>(…)`, so no raw pointer ever exists (`[2]` C).
+* C handles: a custom **deleter** that calls the release function the man page names (`closedir`, `fclose`), as an
+  empty struct with `operator()`. It fixed Act 1: fds 3 → 3 through five throws, no `closedir` written (`[2]` A).
+  The destructor decides *when*; the deleter decides *how*.
+* Arrays: `unique_ptr<T[]>`, so it calls `delete[]`. As a class member it replaces the destructor (RAII's `Buffer`,
+  `[5]`); copying the class is still my decision (deep copy), since the member can't be copied.
+* Code that only *uses* the object takes a plain `T&` or `T*`: by convention, "I don't own this".
+
+**What it costs:** nothing. 8 bytes, like a raw pointer, and the same machine code (RAII `[10]`). With a
+function-pointer deleter it grows to 16; an empty-struct deleter keeps it at 8 (`[2]`).
+
+**Where it stops:** it's built for pointers. An fd or socket (`int`) gets a small class of its own (`[2]`). And
+whatever it holds must have come from what its deleter undoes: the default deleter is `delete`, so only for `new`.
+
+### 1.3 `shared_ptr`: when no single owner can say "I'm the last"
+
+**Fixes** (b) when both sides genuinely need the object alive: the registry and the caller each keep using the config,
+and neither knows who finishes last. `shared_ptr` counts the owners and the **last one** frees it. In `[3]` A that's
+case (b) redone: count 1 → 2 (registry) → 3 → 2 → 1, one destruction, no double free.
+
+**How it works:** the count can't live inside each `shared_ptr` (every copy would have its own), so it lives in a
+**control block** on the heap, and every copy points to it. A `shared_ptr` is two pointers: the object and the block.
+
+**How I used it:**
+* Create with `std::make_shared<T>(…)` and **copy that**. Every `shared_ptr` built from a raw pointer starts its own
+  count, so two built from one pointer are (b) again (`[3]` E).
+* A function that only uses the object takes `T&` (or `const shared_ptr&`); by value only if it keeps a copy (`[3]` D).
+
+**What it costs:** 16 bytes per handle; a control-block allocation (one combined allocation with `make_shared`, two with
+`new`); a count update on every copy and destruction, atomic once threads exist (`[3]`). So it isn't the default; it's for
+lifetimes that really are shared.
+
+### 1.4 `weak_ptr`: a looker that can ask "are you still alive?"
+
+**Fixes** (c). The watcher must not keep the config alive (it isn't an owner) but must not read it after it's gone. A
+raw pointer can't tell; a `shared_ptr` would keep it alive forever. A `weak_ptr` points at the control block, which
+records whether the object still exists.
+
+**How I used it:** `if (auto p = w.lock()) { use p }`. `lock()` returns a `shared_ptr`: empty if the object is gone,
+otherwise a temporary **owner** that keeps it alive until `p` goes. One step, so the object can't die between the check
+and the use (`[4]` C). The count reaching 0 *is* the destruction, so only an owner can hold it past the owner's `reset()`.
+
+**It also breaks cycles:** two objects holding `shared_ptr`s to each other never reach 0 and leak; making the
+back-pointer a `weak_ptr` fixes it (`[4]` A, B).
+
+**What it costs:** it keeps the control block alive, and with `make_shared` (object and block in one allocation) the
+object's memory too, until the last `weak_ptr` goes (`[4]` D).
+
+### 1.5 Which one, when
+
+| The situation | Use |
+| ------------- | --- |
+| one place owns it (the default) | `unique_ptr`, from `make_unique` |
+| a C handle with one release call | `unique_ptr` + a deleter |
+| several places own it, none knows who's last | `shared_ptr`, from `make_shared` |
+| it must not keep the object alive, but must know if it's gone (observer, cache, back-pointer) | `weak_ptr` |
+| it only uses the object during a call | `T&` / `T*`, no ownership |
 
 ## 2. Quick Reference
 
@@ -116,11 +192,37 @@ fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
   only the small block lingers. Big object + long-lived `weak_ptr` → prefer `new` (`[4]`).
 * LeakSanitizer is conservative: a stale copy of a pointer left in a register or on `main`'s stack counts as "still
   reachable". Build the thing that should leak in its own function (`[4]`).
+* Arrays: `std::unique_ptr<T[]>` (the `[]` picks `delete[]`, and gives `operator[]` instead of `->`). `unique_ptr<T>`
+  holding `new T[n]` compiles silently and is UB (`alloc-dealloc-mismatch`) (`[5]`).
+* A `unique_ptr` member: no destructor to write; the implicit copies are deleted, so a copyable class writes the copy
+  constructor and copy assignment itself ("Rule of 3 minus the destructor"). Swapping two `unique_ptr`s can't throw (`[5]`).
+* `make_unique<T[]>(n)` **zero-fills** (one extra pass over memory); `make_unique_for_overwrite<T[]>(n)` (C++20)
+  doesn't. Use the second only when every element is written before it's read (`[5]`).
 
 ### My answer in 2–3 sentences
 
 *(Interview answers to the questions at the top. I attempt each one first; where the sessions already showed it, the
 answer is written from there. Each note says what came from my attempt and what was corrected.)*
+
+**Q: Which smart pointer, when? And how should a function take one?**
+*(From the `[6]` drill: right on all five ownership choices; corrected on the parameter type and the factory's return.)*
+
+> Ownership goes in the type. One owner is the default: `unique_ptr` from `make_unique`, which is also what a factory
+> returns, because the caller can upgrade it to `shared_ptr` but not the other way. `shared_ptr` only when several parts
+> must keep the object alive and none knows who finishes last; `weak_ptr` for a part that must never keep it alive but
+> must know if it's gone (an observer, a cache, a back-pointer), read through `lock()`. A function that only uses the
+> object takes `T&` / `const T&`; it takes a smart pointer only to do something with ownership, e.g. a `shared_ptr` by
+> value when it keeps its own copy (a thread that outlives the call).
+
+**Q: Why `make_shared` instead of `new`, and when not?**
+*(From `[3]`, `[4]` and the `[6]` drill's Q4, where I first said the members aren't destroyed while a `weak_ptr` lives:
+corrected.)*
+
+> `make_shared` puts the control block and the object in one allocation instead of two, and no raw pointer ever
+> exists, so it can't be handed to a second `shared_ptr`. The catch is `weak_ptr`: at count 0 the object is destroyed
+> as usual (its members free their own buffers), but the single allocation, including the object's own bytes, stays
+> until the last `weak_ptr` goes. So for an object that's large *inline* (a big array member) with long-lived
+> `weak_ptr`s, allocate it separately (`new`, or a `unique_ptr` upgraded to `shared_ptr`).
 
 ---
 
@@ -382,6 +484,135 @@ C2 and C3 aren't in my file; their results above are from the assistant's scratc
 object alive and can't be dereferenced, only asked, through `lock()`, for a temporary owner. Use it for the direction
 that shouldn't own (a back-pointer, an observer, a cache entry), which also breaks cycles. And it isn't free: it keeps
 the control block, and with `make_shared`, the object's memory.
+
+
+### [5] `unique_ptr<T[]>` as an owning member: RAII's `Buffer`, rebuilt (`05_unique_ptr_array_buffer.cpp`)
+
+**What was tested.** RAII's `07` `Buffer` with `head_` changed from `char*` to `std::unique_ptr<char[]>` (via
+`make_unique<char[]>` inside `alloc()`), the destructor deleted, the deep copy and copy-and-swap kept, and 07's cases
+a–d rerun. Plus `sizeof(Buffer)`, the wrong form `unique_ptr<char>` holding `new char[16]`, and the cost of
+`make_unique<char[]>` vs `make_unique_for_overwrite<char[]>`. Closes RAII's last Carry-forward item (`[9]` Q2).
+
+| Q | My prediction | Actual | Verdict |
+| - | ------------- | ------ | ------- |
+| 1. no copy members, then which to write | "no destructor needed, `unique_ptr`'s default destructor frees each node" | `use of deleted function 'Buffer::Buffer(const Buffer&)'`, *implicitly deleted*; write the copy constructor and copy assignment, not the destructor | **half**: the destructor part right, the wording off; the error and the list not predicted |
+| 2. cases a–d | exactly the same as 07 | `aaa`/`baa`, `aaa`/`caa`, `aaa`, then `std::bad_alloc` and `zzzz` | **right** |
+| 3. `sizeof(Buffer)` | the same, "since the default destructor is used" | 16, the same as 07 | **right** number, wrong reason |
+| 4. `unique_ptr<char>` + `new char[16]` | no idea | compiles, 0 warnings; at scope end `alloc-dealloc-mismatch (operator new [] vs operator delete)` | — |
+| 5. `memset` calls | no idea | `make_unique<char[]>` + `memset`: **2**; `make_unique_for_overwrite`: **1** | — |
+
+(A1, C and D aren't in my file; their results are the assistant's scratch runs of the same code.)
+
+**Q1: what the compiler did, and the rule.** With a `unique_ptr<char[]>` member and no copy members declared, the
+compiler still tries to generate `Buffer`'s copy constructor, finds the member can't be copied, and marks it
+**implicitly deleted** ("the default definition would be ill-formed"). So the class becomes move-only by itself, the same
+as a `lock_guard` member made RAII's `Session` uncopyable. To keep `Buffer` copyable I write the copy constructor
+(deep copy) and copy assignment (copy-and-swap): RAII's "Rule of 3 minus the destructor". The destructor goes because
+the member's own destructor now frees the array. Wording: it doesn't free "each node". `default_delete<char[]>` does
+**one** `delete[]` on the whole array (for a class type, `delete[]` would run each element's destructor first; `char`
+has none).
+
+**Q2: why the strong guarantee survives.** Same structure as 07: copy into a local (may throw, touches nothing), swap
+(can't throw), the local's destructor frees the old array. Swapping two `unique_ptr`s just exchanges two 8-byte
+pointers, so it's `noexcept`. Case d printed `std::bad_alloc` then `zzzz`: `d` untouched.
+
+**Q3: 16 bytes, but not because of the destructor.** A destructor is code, not data; it never changes `sizeof`.
+It's 16 because `unique_ptr<char[]>` with the default deleter is 8 bytes, the same as a `char*`: `default_delete` is an
+empty struct, stored in zero bytes (`[2]`'s Q2). So the safety is free in size, as `[10]` in RAII found it free in
+machine code.
+
+**Q4: why `[]` in the type matters.** `unique_ptr<char>` uses `default_delete<char>`, which calls `delete p`. Memory
+from `new[]` must be freed with `delete[]`: they're different pairs, like `malloc`/`free` in `[2]` (for a type with a
+destructor, `new[]` also stores the element count in front of the array, which only `delete[]` knows how to read). The
+type is the only thing that tells `unique_ptr` it's holding an array, and nothing warns when it's wrong. `T[]` also
+changes the interface: `operator[]`, and no `*` or `->`.
+
+**Q5: the hidden zero-fill.** `make_unique<char[]>(n)` does `new char[n]()`: the `()` **value-initialises**, which
+zeroes all `n` bytes, the first `memset`. My constructor then writes `fill` into every byte, the second pass.
+`make_unique_for_overwrite<char[]>(n)` does `new char[n]`, no zeroing, so one pass. For `Buffer`, which always
+overwrites every byte, that's a wasted pass over the whole buffer. It only matters for large or hot buffers, and
+`for_overwrite` leaves garbage, so it's right only when every element is written before it's read.
+
+**Smaller points.**
+* `unique_ptr<char[]>` has `operator[]`, so `head_[i]` replaces both `head_.get()[i]` and `*(head_.get() + i)` (the file
+  uses all three).
+* `std::swap(bufCopy.head_, head_)` works (it moves internally); `head_.swap(bufCopy.head_)` says the same without
+  touching moves.
+* Declaring the copy constructor suppresses the implicit **move** operations, so this `Buffer` still copies when moved
+  (RAII §2). That's the Move semantics Carry-forward item, unchanged.
+
+**The lesson.** One member type replaced the destructor and turned a shallow-copy bug into a compile error; the copy
+members stay because *copying* a buffer is a decision (deep copy) the library can't make for me. Two traps come with
+it: the `[]` in the type is the only thing choosing `delete[]`, and `make_unique<T[]>` zero-fills.
+
+
+### [6] Stage 4 drill: which pointer, and why (one running problem: a server's config)
+
+Five situations from `[1]`'s config problem, one at a time, each building on the last answer. No code: choose the
+pointer and say why, as in an interview. (Dec 8–9, after the process change in `cpp-notes.md`.)
+
+| Q | The situation | My answer | Verdict |
+| - | ------------- | --------- | ------- |
+| 1 | `load_config()` builds a `Config`; `main` keeps it; `start_server()` reads it and returns | return `unique_ptr` (one owner, default deleter); pass `const unique_ptr<Config>&` | return **right**; parameter **not the best** |
+| 2 | `start_server()` now starts a thread that keeps reading the config after returning; `main` may reload | `const Config&` dangles; make both `shared_ptr` | **right** idea; two refinements |
+| 3 | an admin page shows the port, must never keep a replaced config alive, must not crash | factory still `unique_ptr`, stored as `shared_ptr`; a `weak_ptr` that `lock()`s when reading | **right** tool, but given to `start_server`; missed the empty case |
+| 4 | "always use `make_shared`", given the admin page's `weak_ptr` | with a live `weak_ptr`, "the members aren't cleared at count 0" | **wrong**: same gap as `[4]` Q4 |
+| 5 | hot reload: the config keeps a list of components to notify, each component points back to its config | one direction `weak_ptr` (both `shared_ptr` is a cycle); components need the config all the time, so they hold `shared_ptr`; the config's list is `weak_ptr` | **right**, both choices and the reasons |
+
+**Q1: the parameter.** `start_server` only reads the config, so ownership is none of its business: take
+`const Config&` and call it with `*cfg`. `const unique_ptr<Config>&` ties the function to one way of owning a
+`Config` (it can't take a local or a `shared_ptr`'s object), can be null, and its `const` forbids `reset()` /
+`release()`, the only ownership operations there are, so it claims a job it can't do.
+
+**Q2: the refinements.** (1) The old config doesn't "go out of scope": `main` *reassigns* its pointer
+(`cfg = load_config(path);`), which frees the old object on that line; the thread's `const Config&` is then a
+dangling **reference**, `[1]`'s case c. (2) `load_config` can keep returning `unique_ptr`:
+`std::shared_ptr<Config> cfg = load_config(path);` compiles (checked), so the factory doesn't force a control block on
+callers that never share. (3) What makes it work is that `start_server` takes the `shared_ptr` **by value** and gives
+that copy to the thread: a second owner. A `const shared_ptr&` kept by the thread would still refer to `main`'s pointer,
+which the reload just reassigned.
+
+**Q3: who holds what.** The `weak_ptr` belongs to the admin page only; the health thread must keep its config alive
+(its own `shared_ptr` copy), so a `weak_ptr` there would stop its checks at the first reload. Each part gets the pointer
+that matches its relationship: `main` owns (`shared_ptr`), the thread co-owns (`shared_ptr` copy), the page only asks
+(`weak_ptr`). And the read must handle the empty result, which *is* the "config reloaded, refresh" requirement:
+`if (auto cfg = page_cfg.lock()) show(cfg->port); else show("config reloaded, refresh");`. The locked copy keeps
+the config alive only while the page renders.
+
+**Q4: the repeated gap, measured.** At count 0 the destructor **always** runs, members included; a `weak_ptr` holds
+back only the single `make_shared` allocation: the control block plus `sizeof(Config)`. So it depends on where the
+bulk lives. Measured with a 1 MB certificate cache, a live `weak_ptr`, then `reset()`:
+
+| `Config` keeps the certs in | At `reset()` | When the page lets go |
+| --------------------------- | ------------ | --------------------- |
+| `std::vector<char>` (own heap buffer) | destructor runs, **1 MB freed** | the 40-byte block freed |
+| `std::array<char, 1000000>` (inline) | destructor runs, **nothing freed** | **1 MB** freed only now |
+
+The upgraded `unique_ptr` (Q2's design) allocates the object on its own, so all of it goes at count 0 either way.
+
+**Q5: why the config's list must be the weak side.** Right, and one more reason: the config doesn't *own* the
+components (the server does). If its list held `shared_ptr`s, a component the server removed would be kept alive by the
+config and still get notified. With `weak_ptr`s, notifying is: `lock()` each entry, call it if alive, drop the expired
+ones. One requirement comes with it: a `weak_ptr` can only be made from a `shared_ptr`, so components must be owned by
+`shared_ptr`; one owned by a `unique_ptr` can't go in the list. ("Notify" just means the config calls a method on each
+component, e.g. `on_reload(new_config)`.)
+
+**Q5, revisited the next day: what the list holds, and when push even applies.** I couldn't picture
+`std::weak_ptr<what?>`, because in my design the components are **functions** holding a local `shared_ptr` copy, and
+nothing can point at a function's local variable from outside (it lives on that function's stack and is gone when it
+returns). A notify list needs components that are **objects** living on the heap, each with its config as a member and
+an `on_reload()` method, e.g. a `HealthChecker` owned by a `shared_ptr`; the list is then
+`std::vector<std::weak_ptr<HealthChecker>>`, and it lives in a manager, not in `Config` (the drill's wording). A list
+of *different* component types needs a common base class (→ Object model) or `std::function` (→ Lambdas), neither
+covered yet, so Q5 came too early. For functions that loop, the answer is **pull**, which needs none of that: config
+objects are never edited, a reload makes a new one and replaces the manager's `shared_ptr<Config> current`, and each
+loop copies `current` at the top of every iteration. In-flight iterations finish on the old config; at the last
+copy's end its destructor closes the old fd. `shared_ptr` handles the *lifetime*; who sees the new config is a design
+choice (pull or push).
+
+**Gaps found.** The parameter rule (use `T&` unless the function does something with ownership); attaching the right
+tool to the wrong part (Q3); and, a second time, what survives count 0 under a `weak_ptr` (Q4). Not a gap: choosing
+`unique_ptr` / `shared_ptr` / `weak_ptr` for a requirement, all five times.
 
 ---
 
