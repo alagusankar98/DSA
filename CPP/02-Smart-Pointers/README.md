@@ -60,6 +60,8 @@ fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
 * **Deleting through a base-class pointer** (`unique_ptr<Base>` holding a `Derived`) needs a virtual destructor.
   → Object model.
 * **The atomic reference count:** what "thread-safe" does and doesn't mean for `shared_ptr`. → Concurrency.
+* **Moving a counted handle:** `[7]`'s `ConfigPtr` has only copies, so `registry.push_back(p)` does +1 then −1 for
+  nothing; a move constructor would hand the two pointers over with no count change. → Move semantics.
 
 **Sources:** learncpp.com (main text) · cppreference (exact rules) · CppCon "Back to Basics" talks (tired blocks) · an LLM as quizmaster, with every claim checked by an experiment.
 
@@ -120,6 +122,10 @@ case (b) redone: count 1 → 2 (registry) → 3 → 2 → 1, one destruction, no
 **What it costs:** 16 bytes per handle; a control-block allocation (one combined allocation with `make_shared`, two with
 `new`); a count update on every copy and destruction, atomic once threads exist (`[3]`). So it isn't the default; it's for
 lifetimes that really are shared.
+
+**Built it myself (`[7]`):** `ConfigPtr` = a `Config*` plus a `long*` count on the heap. Copy +1, release −1 and delete
+at 0, empty = no count, assignment by copy-and-swap, an `explicit` constructor that frees the pointer it was handed if
+the count can't be allocated. The design came quickly; getting every count change exactly right took most of a day.
 
 ### 1.4 `weak_ptr`: a looker that can ask "are you still alive?"
 
@@ -198,6 +204,24 @@ object's memory too, until the last `weak_ptr` goes (`[4]` D).
   constructor and copy assignment itself ("Rule of 3 minus the destructor"). Swapping two `unique_ptr`s can't throw (`[5]`).
 * `make_unique<T[]>(n)` **zero-fills** (one extra pass over memory); `make_unique_for_overwrite<T[]>(n)` (C++20)
   doesn't. Use the second only when every element is written before it's read (`[5]`).
+* `const` on an object protects its **members**, not what a pointer member points to: through a `const&` you can't
+  reseat `h.p`, but you can change `*h.p`. That's why every `shared_ptr` copy can update one shared count (`[7]`).
+* `*p++` is `*(p++)`: it moves the pointer. Write `++*p` / `--*p`, which also evaluate to the **new** value; postfix
+  `(*p)--` evaluates to the old one. `-Wunused-value` / `-Wsequence-point` flag both mistakes; build with `-Werror` (`[7]`).
+* A one-argument constructor is an **implicit conversion** unless marked `explicit`. For an owning type, mark it: otherwise
+  `f(raw)` / `p = raw` silently build a temporary owner that frees the object at the end of the expression (`[7]`).
+* A constructor that **takes ownership** of a pointer must free it if the constructor then throws: its destructor won't
+  run, and the caller never stored the pointer. `try` in the body + `catch (...) { delete p; throw; }`, or a local
+  `unique_ptr` guard + `release()`. `std::shared_ptr` does the first (`[7]`).
+* Copy assignment by **copy-and-swap**: copy the argument into a local, swap members with it, let the local's destructor
+  release the old state. Correct for `a = a` and for two owners of one object with no special case (`[7]`).
+* `delete this` frees the object's own memory too; it is not "run my destructor's logic" (`[7]`).
+* **C functions don't throw:** they return `-1` / `NULL` and set `errno`. Check the return and throw yourself; a
+  `try` around `::open` catches nothing (`[7]`).
+* `make_unique<T>` means `new T`, with the default deleter. To own what a C API created, pass its pointer to the
+  `unique_ptr` constructor: `std::unique_ptr<DIR, DirCloser> d(::opendir(path));` (`[7]`).
+* `readdir` returns `NULL` for both "end" and "error": set `errno = 0` before each call and check it after (`[7]`).
+* `std::shared_ptr<T>((T*)nullptr)` has `use_count` 1: it owns a control block for a null pointer (`[7]`).
 
 ### My answer in 2–3 sentences
 
@@ -213,6 +237,18 @@ answer is written from there. Each note says what came from my attempt and what 
 > must know if it's gone (an observer, a cache, a back-pointer), read through `lock()`. A function that only uses the
 > object takes `T&` / `const T&`; it takes a smart pointer only to do something with ownership, e.g. a `shared_ptr` by
 > value when it keeps its own copy (a thread that outlives the call).
+
+**Q: How would you implement `shared_ptr`?**
+*(From `[7]`: the heap count and copy-and-swap were mine; freeing on constructor failure came from a hint; `explicit`
+and the C-function error check came from the review.)*
+
+> Two pointers: the object and a heap-allocated count that every copy shares (a member count would give each copy its
+> own). Copy increments it; destruction, `reset()` and assignment release: decrement, and the owner that brings it to
+> 0 deletes the object and the count. Empty means no count at all. Assignment is copy-and-swap, so `a = a` and owners
+> that already share need no special case. The raw-pointer constructor is `explicit`, so a raw pointer never turns into
+> an owner silently, and if allocating the count throws it deletes the pointer it was given and rethrows. The real one
+> puts the count in a control block (strong and weak counts, the deleter), merges it with the object under
+> `make_shared`, and updates it atomically.
 
 **Q: Why `make_shared` instead of `new`, and when not?**
 *(From `[3]`, `[4]` and the `[6]` drill's Q4, where I first said the members aren't destroyed while a `weak_ptr` lives:
@@ -613,6 +649,130 @@ choice (pull or push).
 **Gaps found.** The parameter rule (use `T&` unless the function does something with ownership); attaching the right
 tool to the wrong part (Q3); and, a second time, what survives count 0 under a `weak_ptr` (Q4). Not a gap: choosing
 `unique_ptr` / `shared_ptr` / `weak_ptr` for a requirement, all five times.
+
+### [7] Stage 3: the counter that fixed case (b), built from scratch (`07_config_ptr.cpp`)
+
+**The pain it goes back to:** `[1]` case b (a registry and a caller both freed one `Config`) and the drill's Q2 (a
+reload replaced the config under a worker). `shared_ptr` fixed both by counting owners. Here I built that counter for
+one type: `ConfigPtr` owns a `Config` (a host string + an fd from `::open`), with copy, copy assignment, destructor,
+`get()`, `use_count()`, `reset()`, and a forced failure (a global flag makes the count's allocation throw
+`bad_alloc`). "Done" was measured: the fd count from `/proc/self/fd` equal at start and end, ASan/UBSan clean, 0
+warnings. It took most of a day, and nearly every round was a bug about **the count**, not about ownership. That
+split is the lesson: I had the design right early; the arithmetic kept being wrong.
+
+**The design I ended with (it's what `std::shared_ptr` does):**
+* The count is a `long` on the heap, and every `ConfigPtr` sharing a `Config` holds a pointer to it, so the handle is
+  two pointers (16 bytes, measured), like `shared_ptr`'s. An empty `ConfigPtr` has **no** count (`nullptr`), so
+  "empty" and "last owner" can never be confused.
+* Every operation, written as what it does to the count:
+
+| Operation | Count |
+| --------- | ----- |
+| construct from `p` | a new count of 1 (on allocation failure: `delete p`, rethrow) |
+| copy | +1, if there is a count |
+| release (destructor, `reset()`, the local inside `=`) | −1, **stored**; if now 0, delete the `Config` and the count |
+| copy assignment | none of its own: copy `obj` into a local (+1), swap pointers with it, the local's destructor releases my old share (−1) |
+
+* `explicit` on the raw-pointer constructor, so only code that names `ConfigPtr` can create an owner.
+* `ConfigPtr(nullptr)` reports `use_count` 1, a deliberate choice: `std::shared_ptr<Config>((Config*)nullptr)` also
+  reports 1 (measured). The statement had asked for 0; either works if it's written down.
+
+**My predictions:**
+* **Q1 (where the count lives) — right, my own:** a separate block every copy points to; a member count would give
+  each copy its own number, and when `c` copies `b` nothing can reach `a`'s.
+* **Q2 (assignment order) — right in the end:** copy-and-swap, which I wrote on my own. But the explanation named
+  the wrong object ("if I always released **other**"): it's releasing ***this* first** that breaks `a = a`.
+* **Q3 (who frees `p` when the constructor throws) — half right, from a hint:** catch, delete, rethrow. The second
+  option, "make the members `unique_ptr`", is wrong (below).
+
+**Where I went wrong, in order** (each one measured; this is the part worth rereading):
+
+1. **"The copy has to tell the original not to delete."** I pictured the count *inside* the first `ConfigPtr`, so a
+   copy constructor taking `const ConfigPtr&` couldn't update it. Two fixes to that picture. There is no "original":
+   in check a the first owner dies first and the registry's copy keeps the `Config`, so all owners must be equal. And
+   `const` protects an object's **members**, not what a pointer member points to: through a `const Holder&`,
+   `h.n += 1` fails (`assignment of member 'Holder::n' in read-only object`) but `*h.p += 1` compiles and changes the
+   `int`. With the count behind a pointer, the copy constructor never touches `obj` itself, and the `const&` stops
+   mattering. That was Q1.
+
+2. **`*(this->m_countOwners)++` — three times.** Postfix `++` binds tighter than `*`, so this moves the *pointer* one
+   `long` forward, reads the old value and throws it away. The count never changes; the copy now points 8 bytes past
+   the allocation, and its destructor read there (ASan: `heap-buffer-overflow ... 0 bytes to the right of 8-byte
+   region`). The compiler warned **every time** (`value computed is not used [-Wunused-value]`); I fixed it in the
+   copy constructor and destructor and it came back in `operator=`. Fix: `++*p` / `--*p` (unary operators in front
+   apply right to left, so it's `++(*p)`), drop `this->`, build with `-Werror`.
+
+3. **A count of 0 for empty pointers.** The default constructor allocated a count of 0. Two empties copied from each
+   other shared it: 0 → 1 → (the copy dies, `<= 1` so it frees the count) → the original dies and reads freed memory
+   (use-after-free). `<= 1` treated "empty" and "last owner" as one case. Fix: empty means **no count at all**.
+
+4. **`delete this` in copy assignment**, meant as "run my destructor's logic". It also frees the `ConfigPtr`'s *own*
+   memory, which was never `new`-ed (it's on the stack or inside the vector). The release logic goes in a private
+   helper that the destructor, `reset()` and assignment share.
+
+5. **The constructor that throws.** I reasoned correctly that `~ConfigPtr` never runs and that no ordering of the
+   init list helps (`p` existed before the constructor started), but stopped before the conclusion: in
+   `ConfigPtr p(new Config(...))` the caller never stored the pointer, so nobody else *can* free it. Ownership passes
+   at the call, so the constructor frees it on its own failure path. Two ways, both checked (`~Config` printed, then
+   `caught`, no leak report): (a) allocate the count in the body inside `try`, and in `catch (...)` `delete p; throw;`
+   (a `try` in the body can't see a throw from the init list); (b) my RAII rule one step earlier: give `p` to a
+   **local** `unique_ptr` first, allocate, then `release()` it into the member. libstdc++'s `__shared_count` does (a)
+   by hand (`shared_ptr_base.h`: `__try { _M_pi = new _Sp_counted_ptr(...); } __catch(...) { delete __p;
+   __throw_exception_again; }`). A `unique_ptr` **member** (my Q3's second option) would protect the constructor but
+   breaks everything after: it deletes when *each* `ConfigPtr` dies, not the last, and it can't be copied. And
+   `ConfigPtr` must never be given a stack object: its last owner calls `delete` on a stack address (ASan:
+   `attempting free on address which was not malloc()-ed`), and the stack object is destroyed a second time anyway.
+
+6. **`cfg = new Config(...)` deleted the *new* config.** `operator=` takes `const ConfigPtr&`, so the compiler quietly
+   built a **temporary** `ConfigPtr` from the raw pointer; combined with bug 2 in `operator=`, the temporary's count
+   stayed 1 and it deleted `caseBFinalConfig` at the `;`, before "during case C" printed. The real fix (from the
+   review) is `explicit`: a one-argument constructor is an implicit conversion unless marked `explicit`, and for an
+   owning type that means a raw pointer turns into an owner without a word. The worst form, measured: a function
+   taking `const ConfigPtr&` called with a raw pointer freed the caller's `Config` when it returned, and the caller's
+   next read was a SEGV. With `explicit` (and with `std::shared_ptr`) that call doesn't compile: `invalid
+   initialization of reference of type 'const ConfigPtr&' from expression of type 'Config*'`.
+
+7. **Two off-by-ones that cancelled.** After fixing the precedence I used postfix forms, which return the **old**
+   value. The copy constructor did `*c = (*c)++`: the right side bumps the count and returns the old value, which the
+   assignment writes back, so a copy changed nothing (`-Wsequence-point` warned); and with no count, the `*c` on the
+   left dereferenced null (SEGV copying an empty one). The release did `currentCount = (*c)--` and deleted at
+   `<= 0`, one step late. With exactly two owners the two errors cancel, which is why my `main` (checks a and b only)
+   looked right. One owner leaked (48 bytes, 2 allocations); three owners freed the `Config` early and hit
+   use-after-free. **A test with two owners can't catch an off-by-one that two owners hide.**
+
+8. **Patching the symptom instead of the model.** The next version replaced `(*c)--` with `(*c) - 1`, which computes
+   a value and never stores it, so the count never went down (my own `main`: fds 4 → 5 → 6 → 7, 180 bytes leaked), and
+   added an increment after copy-and-swap even though the copy had already counted (`b = a` gave 3, `a = a` gave 3).
+   What fixed it for good was the table above: write what each operation does to the count, then check every line
+   against it. After that one pass, all checks passed, and a fuzz test against `std::shared_ptr` (six of each, 2,000
+   rounds × 60 random new / assign / reset / copy / forced-failure steps, comparing every `use_count` after every step)
+   found nothing.
+
+9. **From the review: `try`/`catch` around `::open`.** The `catch` never runs: **C functions don't throw**, they
+   return an error value (`-1`, `NULL`) and set `errno`. At the C-to-C++ boundary you check the return value and
+   throw yourself, exactly as `open_fds()` already did for `opendir`. Fixed: `Config("bad", "/no/such/file")` now
+   throws `No such file or directory` and the fd count is unchanged.
+
+10. **The `DIR` helper (`open_fds()`).** `std::make_unique<DIR>(::opendir(...), &::closedir)` doesn't compile:
+    `make_unique` means "`new` a fresh `T`" with the default deleter (and `DIR` is an incomplete type, so it can't be
+    `new`-ed). An object a C API created is adopted by passing the returned pointer to the `unique_ptr` constructor.
+    Then `decltype(&::closedir)` brought back `[2]`'s `-Wignored-attributes` warning (and a 16-byte handle); a deleter
+    struct with `operator() const` fixed both. Also kept from the first version: `errno = 0` before every `readdir`,
+    because `NULL` means both "end" and "error", and only `errno` tells them apart (`man 3 readdir`).
+
+**Smaller slips:** the case-d lines labelled "configObjB" printed `configObjA.use_count()`, and the last fd print
+came while `cfg` was still alive, so start = end couldn't be checked until each case got its own scope.
+
+**What it costs:** all O(1). Each owned `Config` is **two** heap allocations (the `Config`, then an 8-byte count) in
+two places; `make_shared` puts them in one (`[3]`: 48 bytes vs 32 + 24). Every copy and release touches the count,
+a plain `long`: two threads copying at once would race on it (→ Concurrency, already on Carry-forward). `push_back`
+copies, so +1 then −1 when the local dies; moves remove that pair (→ Move semantics).
+
+**Lesson.** The interview question "implement `shared_ptr`" is less about the design (a heap count every copy points
+to, decremented by the last owner, an `explicit` constructor that frees on failure) than about getting every count
+change exactly right, including the empty case and `a = a`. Write the per-operation table first; use `++*p` / `--*p`
+(prefix returns the **new** value, which is what "is it zero now?" needs); treat every warning as an error; and test
+one, two and three owners, not just the two the bug story needs.
 
 ---
 
