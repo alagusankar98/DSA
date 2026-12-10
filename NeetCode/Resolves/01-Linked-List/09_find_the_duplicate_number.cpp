@@ -6,10 +6,10 @@ int findDuplicate(const std::vector<int>& nums) {
     while(true) {
         slow = nums[slow];
         fast = nums[nums[fast]];
-        if(slow == fast) break; // Collision happened somewhere within cycle
+        if(slow == fast) break;
     }
 
-    slow = 0; // Start one of the nodes from init node again
+    slow = 0;
     while(slow != fast) {
         slow = nums[slow];
         fast = nums[fast];
