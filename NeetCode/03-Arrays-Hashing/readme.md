@@ -137,6 +137,14 @@ When tackling Arrays & Hashing problems, keep these patterns in mind:
     * **The misconception it planted:** remembering the buggy line, I came back believing the hash had to be *order-unaware*. It's the opposite. The count array is already the order-free (canonical) form of the word, because counting threw away the letter order. The hash must respect **position**: slot 0 is always 'a'. Use `h = h * 31 + v`, multiply then add.
     * **The no-hasher fallback under time pressure:** use the sorted string as the key, in `unordered_map<string, vector<string>>`. `std::hash<std::string>` already exists. It costs O(K log K) per word instead of O(K), but there's no struct to get wrong.
     * **Repeated mistake:** `for (const auto& [_, v] : map)` then `std::move(v)` silently **copies**, exactly the move-vs-`const` gotcha above. Bind with `auto&` when you mean to move out.
+* **Re-solve (Dec 2026, revisit): moving the groups out, measured.** The committed first solve also copies every group into the result (`push_back(val)`, no `std::move`), the gotcha above in action. The clean revisit hashes correctly **and** moves out through `auto&`. To split the two gains, the original was re-run with only its hash fixed (10,000 words, 5,000 of them shuffled anagrams, best of 15, `-O2`):
+
+    | Max word length | Original | Original + hash fix | + move out (revisit) |
+    | ---- | ---- | ---- | ---- |
+    | 5 | 8.64 ms | 0.66 ms | 0.51 ms |
+    | 100 | 1.62 ms | 1.36 ms | 0.89 ms |
+
+    * The hash fix is the big win when keys are short and collide (13×). The move is a further **1.3–1.5×**, growing with word length: a copy duplicates every string's heap buffer, a move just steals three pointers per inner vector.
 
 ### [5] Top K Frequent Elements
 
