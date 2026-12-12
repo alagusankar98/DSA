@@ -159,17 +159,50 @@ while (right < n) {
 
 ### [6] Sliding Window Maximum
 
-* **The Core Pattern:** Monotonic Deque (Strictly Decreasing). Use a `std::deque` to act as a "waiting room" for potential future maximums. Store *indices*, not values, so you can mathematically prove when an element expires out of the window.
-* **The "Gotcha":**
-    * **The Priority Queue Trap:** A Max Heap (`std::priority_queue`) seems perfect but structurally fails. You cannot remove expired elements from the middle of a heap in $O(1)$. Lazy deletion drops the complexity to $O(N \log K)$, failing the $O(N)$ strict requirement.
-    * **The Linked List Trap:** A `std::list` provides $O(1)$ front/back operations, but dynamically allocates every node on the heap. This destroys L1 cache locality. `std::deque` is the C++ gold standard here because it chunks contiguous memory blocks.
-    * **The 3-Step Lifecycle (Single Loop):** 
-        1. **Crush the Weak (Pop Back):** `while(!dq.empty() && nums[dq.back()] <= nums[i]) dq.pop_back();`. (Use `<=` because older duplicates are equally useless. If a new `5` arrives, the older `5` is obsolete).
-        2. **Enter the Waiting Room:** `dq.push_back(i);`
-        3. **Evict the Expired (Pop Front):** `if(dq.front() == i - k) dq.pop_front();`. (Use `if` instead of `while` because the window only advances by 1 per iteration, so at most 1 element expires).
-    * **Loop Unification:** Don't write a separate setup loop for the first `k` elements. Process everything in one `0` to `n` loop. Only start pushing `nums[dq.front()]` to your result vector when the window is fully formed (`if (i + 1 >= k)`).
-* **Time & Space Complexity:** $O(N)$ Time (every element is pushed and popped at most once, meaning amortized $O(1)$ operations) / $O(K)$ Space (deque max size).
-* **The Struggle & Insights:**
-    * **Tracking Multiple Maxes:** Initially tried to track `firstMax` and `secondMax`, but realized this fails spectacularly on strictly descending arrays.
-    * **Understanding the Deque:** The breakthrough was realizing the deque stores *indices*, solving the expiration problem instantly.
-    * **Unifying the Loops:** Struggled with the off-by-one math when unifying the setup loop and main loop. Found the correct boundaries by mapping out that expiration logic (`front == i - k`) and result-pushing logic (`i + 1 >= k`) organically handle the first `k` elements perfectly.
+* **The Core Pattern:** Monotonic Deque of indices. The deque holds only the elements that could still become a window's maximum, kept **decreasing in value from front to back** and **increasing in index**. The front is always the current maximum, and the next one in line is always the runner-up.
+* **The Mental Model: a team where everyone leaves on schedule.** Each number is a person: its **value** is how strong they are, its **index** is when they joined, and everyone leaves exactly `k` steps after joining (earlier joiners leave earlier). You want the strongest person on the team at every moment.
+    * **The one rule:** when a newcomer joins, anyone already on the team who is **weaker or equal** can never be the strongest again. The newcomer beats them *and* stays longer, so for the rest of the old one's time, the newcomer is there and stronger. Drop them now, for good.
+    * Apply that rule on every arrival and the line sorts itself: everything left survived every later arrival, so the line is strongest-first. Nothing needs sorting.
+* **Trace: `[5, 1, 3, 2]`, k = 3** (answer `5 3`):
+
+    | i | Arrives | Drop from back (≤ newcomer) | Deque, values (front → back) | Front expired? | Max = front |
+    | ---- | ---- | ---- | ---- | ---- | ---- |
+    | 0 | 5 | — | `5` | | |
+    | 1 | 1 | — | `5, 1` | | |
+    | 2 | 3 | **1** (weaker, leaves sooner) | `5, 3` | no | **5** |
+    | 3 | 2 | — | `5, 3, 2` | **5** (index 0 = i − k) | **3** |
+
+    When the maximum expires, the next in line is exactly the maximum of what's left. **That is the "second max" guarantee:** everything still in the deque was never beaten by a later arrival, and everything dropped was beaten by a later, stronger element that's in the window whenever the dropped one would have been. Nothing removed was ever a possible maximum.
+* **The Lifecycle (one loop, `i` from 0 to n − 1):**
+    1. **Drop the weak (back):** `while (!dq.empty() && nums[dq.back()] <= nums[i]) dq.pop_back();`. Use `<=`: an older equal value is just as useless.
+    2. **Join at the back:** `dq.push_back(i);`. **Everything joins at the back. Nothing ever goes on the front.**
+    3. **Expire the old (front):** the front is the oldest surviving index, so it's the only one to check: `if (dq.front() == i - k) dq.pop_front();`.
+    4. Once the window is full (`i + 1 >= k`), the answer is `nums[dq.front()]`. No separate setup loop for the first `k` elements.
+* **Why one `if` is enough to expire the front:** the window slides one step at a time, so on step `i` exactly one index can leave: `i − k`. Anything older already left on an earlier step and was removed then. The deque's indices are distinct and increasing, so if `i − k` is still there, it's at the front. It may not be there at all (a stronger newcomer culled it from the back), and then the `if` finds nothing. A `while` gives the same result with one extra check; use `if` when you can state the reason.
+* **Time & Space Complexity:** $O(N)$ time: each index is pushed once and popped at most once (from either end), so at most 2N pops in total, however the inner `while` loops bunch up. $O(K)$ space: the deque never holds more than one window.
+* **Traps:**
+    * **The Priority Queue Trap:** a max-heap of `(value, index)` with lazy deletion (pop expired tops only when they surface) is *correct*, but it's $O(N \log N)$, and expired entries pile up: on descending input with a large `k`, the heap holds almost all N entries ($O(N)$ space). The heap keeps everything and sorts it; the deque throws away anything that can't win.
+    * **The Linked List Trap:** `std::list` also gives $O(1)$ front/back, but allocates every node on the heap and loses cache locality. `std::deque` allocates contiguous chunks.
+* **The Struggle & Insights (first solve):**
+    * **Tracking Multiple Maxes:** first tried `firstMax` and `secondMax`, which fails on strictly descending arrays (the third, fourth, … max are needed too). The deque is the generalisation: it keeps *every* element that could still win, in order.
+    * **Store indices, not values:** the index is what tells you when an element expires.
+    * **Unifying the loops:** the off-by-one math went away once expiry (`front == i - k`) and output (`i + 1 >= k`) were written in terms of `i`; they handle the first `k` elements on their own.
+* **Re-solve (Dec 2026): the heap came back, then the deque, piece by piece.**
+    * **Cold attempt: the heap.** A max-heap with lazy deletion, correct on 30k fuzzed cases, first run, but measured 1.5–9.4× slower than the deque (n = 100k):
+
+        | Input | k | Heap | Deque |
+        | ---- | ---- | ---- | ---- |
+        | random | 10 | 3.38 ms | 0.65 ms |
+        | ascending | 50,000 | 1.11 ms | 0.12 ms |
+        | descending | 50,000 | 1.54 ms | 0.16 ms |
+
+    * **The question that unlocked it:** "if I keep the maximum at one end, I can't guarantee the *second* max when it expires, right?" Right, unless the deque is sorted. The back-popping rule is what sorts it.
+    * **Second try: max to the front, everything else to the back.** `push_front(i)` when the newcomer beats the front, `push_back(i)` otherwise, with no back-popping. It returns `5 2` on `[5, 1, 3, 2]`, k = 3 (should be `5 3`):
+
+        | i | Arrives | Rule used | Deque, values | Output |
+        | ---- | ---- | ---- | ---- | ---- |
+        | 2 | 3 | 3 < 5 → back | `5, 1, 3` | 5 |
+        | 3 | 2 | expire 5 → `1, 3`; 2 > 1 → **front** | `2, 1, 3` | **2** ❌ |
+
+        Two things broke. The `1` should already have been gone (dropped when the stronger, newer `3` arrived), so after the 5 expired it sat in front by accident. And `push_front` puts the *newest* index at the front, so the front is no longer the oldest, and expired indices can hide behind it, never checked.
+    * **Third try: the lifecycle above.** Back-popping with `>=` against the newcomer, `push_back` only: correct on 30k fuzzed cases and even with the first solve on every input pattern.
