@@ -55,6 +55,7 @@ P:   T  T  T  T  F  F  F
 | [1] Binary Search, target missing | `nums[mid] < target` | `left` = insertion point |
 | [2] Search a 2D Matrix (row pass) | `matrix[mid][0] < target` (`==` is a hit) | `right` = the row, if `right >= 0` |
 | [3] Koko Eating Bananas | `hours(mid) > h` (too slow) | `left` = slowest speed that works |
+| [4] Find Minimum in Rotated Sorted Array | `nums[mid] > nums[n-1]` (in the rotated-off high part) | `left` = the minimum (never out of range: `P(n-1)` is False) |
 
 ### The C++ STL Mastery (`<algorithm>`)
 As a Systems Engineer, you must know that C++ provides natively optimized Binary Search functions. If a problem is a trivial binary search, you can often use these. If the problem asks you to *implement* it, knowing these exist proves your STL mastery.
@@ -148,6 +149,9 @@ The hardest and most common FAANG variation (e.g., Koko Eating Bananas). You are
 * **Time & Space Complexity:** $O(\log N)$ Time / $O(1)$ Space.
 * **The Struggle & Insights:**
     * **The Convergence Rule:** Setting the loop to `while (left < right)` instead of `<=` is required here. Because we assign `right = mid`, using `<=` would cause an infinite loop when `left == right`. The search logically stops when the two pointers collapse onto the single minimum element.
+    * **Re-solve (Dec 2026), a simpler version via the Convergence Rule (§1):** Compare `nums[mid]` against the **fixed last element**, not the moving `nums[right]`. Every element of the rotated-off high part is `> last`; every element of the sorted low part is `<= last`. So `P = nums[mid] > last` is T…T F…F, the standard `left <= right` / `mid ± 1` template applies unchanged, and the first F (`nums[left]`) is the minimum. No early-return guard, no `right = mid`, no special case for an unrotated array (all F → `left = 0`).
+        * **The first attempt's two bugs:** comparing against the moving `nums[right]` with `right = mid - 1` threw away the minimum when it sat at `mid` (`[4,5,1,2,3]` → 4), and `>=` when `mid == right` pushed `left` past the end (`[1]` → reads `nums[1]`, ASan heap-buffer-overflow). A predicate measured against a moving bound is not monotonic.
+        * **Measured (n = 5000, 320k calls, `-O2`):** fixed-compare version 1.99 ms vs 2.41 ms for the early-return version. The per-iteration `nums[left] <= nums[right]` check costs more than the iterations it saves, so "massive optimization" above doesn't hold up.
 
 ### [5] Search in Rotated Sorted Array
 
