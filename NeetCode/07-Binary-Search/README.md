@@ -25,6 +25,37 @@ while (left <= right) {
 return -1; // Not found
 ```
 
+### The Convergence Rule (where `left` and `right` land on a miss)
+Rewrite every closed-interval search (`left <= right`, `mid ± 1`) as one question `P(mid)`: "do I move `left`?"
+```
+if (P(mid)) left = mid + 1; else right = mid - 1;
+```
+If `P` is **monotonic** over the range (all True, then all False), the loop is fully deterministic:
+```
+P:   T  T  T  T  F  F  F
+              ↑  ↑
+          right  left
+```
+* **`right` ends on the last True, `left` on the first False, and they always end adjacent: `left == right + 1`.**
+* **Why:** `left` only moves past an index after seeing `P` True there, and `right` only moves past one after seeing `P` False. Everything left of `left` is known True, everything right of `right` is known False. The loop runs until nothing is unknown, so they cross by exactly one.
+* **Trace:** `[1,2,3,4,6,7,8]`, target `5`, `P = nums[mid] < 5`:
+
+| left | right | mid | nums[mid] | P | Move |
+| ---- | ---- | ---- | ---- | ---- | ---- |
+| 0 | 6 | 3 | 4 | T | left = 4 |
+| 4 | 6 | 5 | 7 | F | right = 4 |
+| 4 | 4 | 4 | 6 | F | right = 3 |
+
+  Ends `left = 4` (value 6, the insertion point, same as `std::lower_bound`), `right = 3` (value 4, last below).
+* **The bounds caveat:** if `P` is True everywhere, `left` ends at `hi + 1`; if False everywhere, `right` ends at `lo − 1`. **A pointer used after the loop gets bounds-checked before it indexes anything.**
+* **Choosing `P` is the whole problem.** Decide which side the `==` case belongs to: that moves the split by one. Then read the answer off `left` (first False) or `right` (last True).
+
+| Problem | `P(mid)` (True → move `left`) | Answer |
+| ---- | ---- | ---- |
+| [1] Binary Search, target missing | `nums[mid] < target` | `left` = insertion point |
+| [2] Search a 2D Matrix (row pass) | `matrix[mid][0] < target` (`==` is a hit) | `right` = the row, if `right >= 0` |
+| [3] Koko Eating Bananas | `hours(mid) > h` (too slow) | `left` = slowest speed that works |
+
 ### The C++ STL Mastery (`<algorithm>`)
 As a Systems Engineer, you must know that C++ provides natively optimized Binary Search functions. If a problem is a trivial binary search, you can often use these. If the problem asks you to *implement* it, knowing these exist proves your STL mastery.
 * **`std::binary_search(begin, end, val)`:** Returns a `bool`. Is it there or not?
@@ -77,6 +108,7 @@ The hardest and most common FAANG variation (e.g., Koko Eating Bananas). You are
 * **The Struggle & Insights:**
     * **Logic Fumbles:** Initially flipped the `>=` and `<=` logic when searching for the row bounding box.
     * **Mathematical Visualizations:** Spent time mapping out `mid / cols` by hand to finally trust the math. Realizing that the number of rows only dictates the *maximum* possible `mid`, but has zero impact on extracting coordinates from a given `mid`, was a massive lightbulb moment.
+    * **Re-solve (Dec 2026):** Ran the row search to the end instead of the bounding-box check and took `right` (last row whose first value is below the target) as the row. Cleaner, but `[[5]]` with target `3` ends with `right = -1` and reads `matrix[-1]` (ASan heap-buffer-overflow). One guard, `if (right < 0) return false;`, fixed it. See *The Convergence Rule* in §1.
 
 ### [3] Koko Eating Bananas
 
@@ -92,6 +124,13 @@ The hardest and most common FAANG variation (e.g., Koko Eating Bananas). You are
         2. We only move `right = mid - 1` when the speed is **valid** (`True`). We are aggressively squeezing the right boundary down to find a smaller valid answer.
         3. When the loop finally breaks (`left > right`), `right` has squeezed past the valid boundary and is resting on the last `False`. `left` has just pushed past the invalid boundary and is resting exactly on the very first `True`. 
         4. Thus, when the loop ends, `left` is mathematically guaranteed to be pointing at the minimum valid speed. Trusting `left` here is the ultimate mark of binary search mastery.
+    * **Re-solve (Dec 2026), five bugs before passing:**
+        1. **Early exit on `hours == h`.** Many speeds can hit exactly `h`: `[3,6,7,11]`, `h = 8` takes 8 hours at both speed 4 and 5. Returning on `==` gave 5, not 4. There are only two outcomes: works (go left) or too slow (go right).
+        2. **Returned `right`**, which is the last too-slow speed.
+        3. **Ceiling `(b + k) / k`** overcounts whenever `k` divides `b` (pile 3 at speed 3 → 2 hours instead of 1).
+        4. **`left = 0`**: `piles = [1]`, `h = 10` makes the first `mid` 0, a divide by zero. The range starts at the smallest legal answer, 1.
+        5. **`int` hours**: overflowed at 10⁴ piles × 10⁹.
+    * **Why `< h` instead of `<= h` fails:** "works" means finishing *within* `h`, so speeds landing on exactly `h` are valid. With `<` they count as too slow and the search skips them: `[3,6,7,11]`, `h = 8` returns 6 (7 hours) instead of 4. Changing the comparison moves the True/False split (see *The Convergence Rule* in §1).
 
 ### [4] Find Minimum in Rotated Sorted Array
 
