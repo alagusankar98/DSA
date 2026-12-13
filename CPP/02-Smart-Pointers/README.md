@@ -778,4 +778,19 @@ one, two and three owners, not just the two the bug story needs.
 
 ## 4. Capstone
 
-*(Added at the end of the topic, designed from this topic, not copied from RAII's shape. The problem statement goes here, then the review outcome.)*
+Two parts, both cold and unassisted, both on the topic's running problem (a server's config and its reload). The
+full statements, checks and predict questions are in the files; the outcomes go here after the review.
+
+**Part 1, build from scratch (`08_capstone_config_reload.cpp`): config hot-reload, finished.** A factory, a manager
+that owns the current config and notifies registered health checkers on reload, a server that owns the checkers, an
+admin page that only looks, and a check "in flight" simulated by holding a checker's config. Every pointer choice is
+mine; the requirements only say what each part needs (keep alive, never keep alive, know when gone). Measured: the fd
+count at each step (the old config's fd must close exactly when its last user lets go), live checkers and the
+manager's list size after a removal, a failed reload that changes nothing, LSan clean, fds back to the start. Predict
+questions aim at the two gaps from the drills: who keeps what alive (and why a look-only pointer can still *see* a
+config someone else is holding), and what a weak reference keeps allocated after count 0.
+
+**Part 2, debug (`09_capstone_debug_reload.cpp`, the assistant's program):** one reload run with six planted
+ownership bugs, 0 warnings at compile time. I find each one (gdb first, then the sanitizer report), name the mistake,
+and fix it with the right tool for that part. Done when it prints the intended lines, is sanitizer-clean and leak-free,
+and the fd count ends where it started. *The bug list goes here only after I've finished.*
