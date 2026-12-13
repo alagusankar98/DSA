@@ -169,6 +169,29 @@ Several options go in one variable, separated by `:`.
 | `UBSAN_OPTIONS=halt_on_error=1` | Stop at the first UB error (§2.3) |
 | `UBSAN_OPTIONS=print_stacktrace=1` | Add a backtrace to UBSan errors (by default you only get file:line) |
 
+### 2.6 libstdc++ debug mode (`-D_GLIBCXX_DEBUG`): misuse of containers and iterators
+
+Not a sanitizer: a define that swaps in a **checked version of the standard library** (`std::vector`, `std::map`,
+their iterators). Every iterator remembers which container it belongs to and whether it's still valid, and every
+`operator[]` checks its index. Nothing to install; add the flag and rebuild **every** file (it changes the containers'
+layout, so all files in a program must agree). Slow (checks on every access), so it's for tests, not for timing.
+
+**What it catches that ASan can't:** using an iterator after `erase` invalidated it. A `vector` iterator is a pointer
+into memory that is still allocated, so ASan sees nothing wrong, and the program often prints the right answer by luck.
+Measured (Dec 13, 2026) on a loop that calls `v.erase(it);` and drops the returned iterator, and on `v[4]` of a
+4-element vector:
+
+| Build | `erase` without using its return value | `v[4]` on size 4 |
+| ----- | -------------------------------------- | ---------------- |
+| plain | prints `size 2`, looks correct | prints `0`, garbage |
+| `-D_GLIBCXX_ASSERTIONS` | prints `size 2`, **not caught** | `Aborted (core dumped)` with no message (use `gdb` + `bt` for the line) |
+| `-D_GLIBCXX_DEBUG` | `Error: attempt to compare a singular iterator to a past-the-end iterator.` | `Error: attempt to subscript container with out-of-bounds index 4, but ...` |
+| `-fsanitize=address,undefined` | prints `size 2`, **not caught** | `heap-buffer-overflow` |
+
+"Singular" is libstdc++'s word for an invalidated iterator. `-D_GLIBCXX_ASSERTIONS` is the lightweight version (cheap
+bounds and precondition checks, safe to leave on); `-D_GLIBCXX_DEBUG` is the full one. Use it alongside the
+sanitizers whenever a loop erases or inserts while iterating (found in `CPP/02-Smart-Pointers/README.md` §4).
+
 ---
 
 ## 3. gdb

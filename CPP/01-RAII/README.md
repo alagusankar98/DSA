@@ -5,15 +5,53 @@
 >
 > **Build any experiment with:** `g++ -std=c++20 -Wall -Wextra -fsanitize=address,undefined file.cpp && ./a.out`
 
-**Questions I should be able to answer cold by the end:**
-* What is RAII, and why does it make cleanup automatic even when an early `return` or an exception skips the rest of the function?
-* What exactly happens, and in what order, when an object goes out of scope (members, base classes, arrays)?
-* Which special member functions does the compiler generate on its own, and when does it stop generating them?
-* Rule of 3 / 5 / 0: what each one says, and *why* owning a raw resource forces it.
-* What goes wrong with a copied raw-pointer owner (shallow copy → double free), and how `= delete` or a smart-pointer member fixes it.
-* What it costs: does RAII add any runtime overhead compared with a manual `free` / `delete`?
-* Can a destructor throw? What happens if it does, and how do you report a cleanup error instead?
-* How do you write a copy assignment that leaves the object unchanged if it throws (the strong guarantee)?
+**Questions I should be able to answer cold, with the answers** *(filled in at the close; the same answers as §2,
+where the notes say what I got wrong first)*:
+* **What is RAII, and why does it make cleanup automatic even when an early `return` or an exception skips the rest of the function?**
+  RAII (Resource Acquisition Is Initialization) means a resource is acquired in an object's constructor and released
+  in its destructor, so the resource's lifetime is the object's lifetime. A fully constructed local object is
+  destroyed whenever its scope ends, by a normal exit, an early `return`, or stack unwinding from an exception, so
+  its destructor runs and frees the resource on every path.
+* **What exactly happens, and in what order, when an object goes out of scope (members, base classes, arrays)?**
+  Construction goes in three steps: base classes, then members **in declaration order** (the initialiser-list order
+  is ignored, `-Wreorder` warns), then the constructor body. The object counts as built only when the body
+  **finishes**. If anything throws on the way, everything that already finished is destroyed in reverse, and nothing
+  that didn't finish gets a destructor: not the member that threw, not the object itself. Destruction of a finished
+  object mirrors it: the destructor body first (every member still alive), then members bottom to top, then bases.
+* **Which special member functions does the compiler generate on its own, and when does it stop generating them?**
+  It can generate six: the default constructor, the destructor, the copy constructor and copy assignment, and the
+  move constructor and move assignment, each only if I declared nothing that suppresses it. Declaring any
+  constructor removes the default constructor; declaring a destructor or a copy operation removes both moves while
+  the shallow copies are still generated (deprecated); declaring a move operation makes both copies deleted. So a
+  class that only writes a destructor gets the worst mix for an owner: no moves, shallow copies.
+* **Rule of 3 / 5 / 0: what each one says, and *why* owning a raw resource forces it.**
+  Rule of 3: if a class needs to write any one of the destructor, copy constructor or copy assignment, it needs all
+  three, because the need means it owns something and the generated copies would only copy the handle (two owners, a
+  double free). Rule of 5: also write the two moves, because a user-declared destructor removes the implicit moves
+  and every "move" silently becomes that deep copy (or fails if copies are deleted). Rule of 0: everywhere else,
+  write none of the five: hold resources in RAII members (`std::vector`, `std::string`, `std::unique_ptr`) and the
+  generated members do the right thing.
+* **What goes wrong with a copied raw-pointer owner (shallow copy → double free), and how `= delete` or a smart-pointer member fixes it.**
+  The generated copy copies the pointer, not what it points to, so two objects own one resource. When either one is
+  destroyed it frees the resource, leaving the other dangling, and its destructor later frees it again: a double
+  free. `= delete` on the copy constructor and copy assignment makes every copy a compile error. A `std::unique_ptr`
+  member already has its copies deleted, so the enclosing class's generated copies are deleted too, while its moves
+  still work, with no special members written at all. The third option is a real deep copy, written by hand (`07`).
+* **What it costs: does RAII add any runtime overhead compared with a manual `free` / `delete`?**
+  Nothing on the path that actually runs: at `-O2`, `lock_guard` compiles to the same `lock`/`unlock` calls as
+  hand-written code, and `unique_ptr::get()` is free. The only extra machine code is a landing pad that frees the
+  resource if an exception passes through, kept in a cold section; correct manual code would need the same cleanup
+  as a hand-written `try`/`catch` in every function.
+* **Can a destructor throw? What happens if it does, and how do you report a cleanup error instead?**
+  A destructor is implicitly `noexcept`, so an exception that escapes it calls `std::terminate` on the spot: no
+  `catch` anywhere can see it. So the destructor does its cleanup and swallows any error (`catch (...)` inside it).
+  If the caller needs to react to that error, expose the same work as a public method (`flush()`, `close()`) that
+  can throw normally, call it before the object dies, and leave the destructor as the silent fallback.
+* **How do you write a copy assignment that leaves the object unchanged if it throws (the strong guarantee)?**
+  Build the copy with the copy constructor into a local object first, instead of overwriting my own contents in
+  place. If the copy constructor throws, `*this` was never touched; if it succeeds, I swap my members with the
+  local's, and swapping pointers and sizes can't throw. My old contents now sit in the local, whose destructor frees
+  them when it goes out of scope at the `return`, so nothing leaks either (and `a = a` is safe without a check).
 
 **Already seen in DSA (fold these in first):**
 * `NeetCode/09-Tries/README.md` `[1]` Implement Trie: the missing Rule of Three (a raw-pointer owner with a destructor but compiler-generated copies), fixed with `= delete`. Also why `delete &root_` on a by-value root is UB, and the iterative vs `unique_ptr` destructor trade-off.

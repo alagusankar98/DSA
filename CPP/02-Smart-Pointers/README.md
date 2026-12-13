@@ -5,19 +5,46 @@
 >
 > **Build any experiment with:** `g++ -std=c++20 -Wall -Wextra -fsanitize=address,undefined file.cpp && ./a.out`
 
-**Questions I should be able to answer cold by the end:**
-* Who owns a raw `T*` a function hands back? What goes wrong when nobody frees it, and when two places both free it?
-* What does `std::unique_ptr` guarantee, why can't it be copied, and what does it cost compared with a raw pointer
-  (its size, the code it generates)? What changes when it has a custom deleter?
-* How do I wrap a C handle (`FILE*`, `DIR*`, an fd) in a `unique_ptr` so its cleanup function runs on every path?
-* What is inside a `std::shared_ptr` (the control block, the strong and weak counts)? What does copying one cost, and why?
-* Why `std::make_unique` / `std::make_shared` instead of `new`? What does `make_shared`'s single allocation buy, and
-  when does it keep memory alive longer?
-* How do two `shared_ptr`s that point at each other leak, and how does `std::weak_ptr` break the cycle?
-* "Is the thing my handle points to still alive?" How does `weak_ptr::lock()` answer that, when a raw pointer can't?
-* Which one, when: `unique_ptr`, `shared_ptr`, `weak_ptr`, or a plain `T*` / `T&` that doesn't own anything? And
-  how should a function take each one as a parameter?
-* What goes wrong when two `shared_ptr`s are each built from the same raw pointer?
+**Questions I should be able to answer cold, with the answers** *(filled in at the close, from what I built)*:
+* **Who owns a raw `T*` a function hands back? What goes wrong when nobody frees it, and when two places both free it?**
+  The type doesn't say, so every caller has to guess. Nobody frees it: a leak (LSan). Two places free it: a double
+  free, often reported as heap-use-after-free because the second destructor reads first. Someone keeps it after the
+  owner freed it: use-after-free, which usually prints stale data instead of crashing (`[1]`).
+* **What does `std::unique_ptr` guarantee, why can't it be copied, and what does it cost compared with a raw pointer (its size, the code it generates)? What changes when it has a custom deleter?**
+  Exactly one owner, and the object is freed on every path out of its scope. Copying would make two owners, so the
+  copy is deleted and ownership is handed over instead (a move, topic 3). Cost: 8 bytes, the same as a raw pointer,
+  and at `-O2` `get()` compiles to nothing; the only extra code is the cleanup path for exceptions (RAII `[10]`). A
+  function-pointer deleter makes it 16 bytes; an empty struct deleter keeps it at 8 (`[2]`).
+* **How do I wrap a C handle (`FILE*`, `DIR*`, an fd) in a `unique_ptr` so its cleanup function runs on every path?**
+  `unique_ptr<DIR, DirCloser>`, where `DirCloser` is an empty struct whose `operator() const` calls `closedir`.
+  Adopt the pointer the C function returned through the constructor (not `make_unique`, which `new`s a fresh
+  object), and check it for null. Free with the release call the API names. An `int` handle (fd, socket) needs a
+  small class instead, since `unique_ptr` holds pointers (`[2]`, `[7]`).
+* **What is inside a `std::shared_ptr` (the control block, the strong and weak counts)? What does copying one cost, and why?**
+  Two pointers: the object, and a heap control block with the strong count, the weak count and how to destroy the
+  object. A copy is +1 on the strong count, a destruction −1 and "was that the last?". The update is atomic (`lock`
+  instructions) once the program has threads, and a plain add before that (`[3]`). I built one myself: a heap count
+  every copy shares (`[7]`).
+* **Why `std::make_unique` / `std::make_shared` instead of `new`? What does `make_shared`'s single allocation buy, and when does it keep memory alive longer?**
+  No raw pointer ever exists, so it can't leak between `new` and the owner, or be handed to a second `shared_ptr`.
+  `make_shared` also makes one allocation instead of two (48 bytes vs 32 + 24, `[3]`). The catch: under
+  `make_shared` the object's own bytes live in the block, so a surviving `weak_ptr` keeps them allocated after the
+  object is destroyed. The destructor still runs at count 0; members free their own buffers (`[4]`, `[6]` Q4).
+* **How do two `shared_ptr`s that point at each other leak, and how does `std::weak_ptr` break the cycle?**
+  A cycle (A owns B, B owns A) never reaches count 0, so no destructor ever runs. Make the side that doesn't *own* a
+  `weak_ptr`. In the capstone, the manager only notifies the checkers (the server owns them), so the manager's list
+  is the weak side (`[4]`, §4 part 2 bug 6).
+* **"Is the thing my handle points to still alive?" How does `weak_ptr::lock()` answer that, when a raw pointer can't?**
+  A raw pointer can't tell: it's only an address. A `weak_ptr` asks the control block: `if (auto p = w.lock()) { … }
+  else { gone }`. One step, and `p` keeps the object alive for the whole block. Never `expired()` and then
+  `lock()->`, which is two steps (`[4]`, §4).
+* **Which one, when: `unique_ptr`, `shared_ptr`, `weak_ptr`, or a plain `T*` / `T&` that doesn't own anything? And how should a function take each one as a parameter?**
+  §1.5's table. Parameters: a function that only uses the object takes `T&` / `const T&`. A smart pointer goes in
+  only when the function does something with ownership: `shared_ptr` by value (or `const&` and copy) when it keeps a
+  share. A factory returns `unique_ptr`; a caller that needs to share promotes it (`[6]`, §2's answer).
+* **What goes wrong when two `shared_ptr`s are each built from the same raw pointer?**
+  Two control blocks, two counts of 1: the first to reach 0 frees the object while the other still uses it (`[3]` E,
+  §4 part 2 bug 3). Build the first one from `make_shared` (or a factory's `unique_ptr`) and copy *that*.
 
 **Prerequisites check (before stage 3):** `unique_ptr` can't be copied, so handing it over needs `std::move`, which is
 topic 3 (Move semantics). Here it is used only as "hand ownership over"; *how* a move works waits for that topic.
@@ -60,6 +87,9 @@ fixes (a) and (b); (c) needs `shared_ptr` + `weak_ptr`.
 * **Deleting through a base-class pointer** (`unique_ptr<Base>` holding a `Derived`) needs a virtual destructor.
   → Object model.
 * **The atomic reference count:** what "thread-safe" does and doesn't mean for `shared_ptr`. → Concurrency.
+* **Open gap (missed three times: `[4]`, `[6]` Q4, §4 Q2):** what a surviving `weak_ptr` keeps after count 0. The
+  destructor always runs and the control block always stays; only the object's *own bytes* depend on `make_shared`
+  (kept with the block) vs a separate allocation (freed). Ask it cold in the next topic's first drill.
 * **Moving a counted handle:** `[7]`'s `ConfigPtr` has only copies, so `registry.push_back(p)` does +1 then −1 for
   nothing; a move constructor would hand the two pointers over with no count change. → Move semantics.
 
@@ -222,6 +252,11 @@ object's memory too, until the last `weak_ptr` goes (`[4]` D).
   `unique_ptr` constructor: `std::unique_ptr<DIR, DirCloser> d(::opendir(path));` (`[7]`).
 * `readdir` returns `NULL` for both "end" and "error": set `errno = 0` before each call and check it after (`[7]`).
 * `std::shared_ptr<T>((T*)nullptr)` has `use_count` 1: it owns a control block for a null pointer (`[7]`).
+* Shared and never modified → `std::shared_ptr<const T>`. `unique_ptr<T>` from a factory converts to it directly (§4).
+* `erase` invalidates the iterator it was given and every one after it. Continue with what it returns
+  (`it = v.erase(it)`), or use `std::erase_if(v, pred)` (C++20); never erase from a list of saved positions (§4).
+* `-D_GLIBCXX_DEBUG` (libstdc++ debug mode) checks iterator use at run time: it caught a dropped `erase` return value
+  that ASan couldn't see and that printed the right output (§4).
 
 ### My answer in 2–3 sentences
 
@@ -794,6 +829,47 @@ config someone else is holding), and what a weak reference keeps allocated after
 ownership bugs, 0 warnings at compile time. I find each one (gdb first, then the sanitizer report), name the mistake,
 and fix it with the right tool for that part. Done when it prints the intended lines, is sanitizer-clean and leak-free,
 and the fd count ends where it started.
+
+**Part 1 outcome (Dec 13): passed after two review rounds.** Final: `-Werror` clean, ASan / UBSan / LSan clean, also
+clean under libstdc++'s debug mode (`-D_GLIBCXX_DEBUG`), checks a–f as specified, fds 4 → 4. Extra tests passed: four
+checkers with two removed (c1+c3, c3+c4, c1+c2), notified correctly on two reloads in a row; `HealthChecker` not
+copyable.
+
+**The design, every pointer chosen by me and all of them right on the first try:** the factory returns
+`unique_ptr<Config>`, promoted on arrival; the manager owns the current config (`shared_ptr<const Config>`); each
+checker co-owns the config it's on; the manager's list is `std::vector<std::weak_ptr<HealthChecker>>` (it notifies,
+the server owns); the server (`main`) owns the checkers as `shared_ptr`; the admin page is a `weak_ptr<const Config>`;
+an in-flight check is a `shared_ptr` copy from `config()`. A failed reload changes nothing because `m_config` is only
+assigned once `load_config` returns. This is the push design `[6]` Q5 couldn't picture, built.
+
+**Predictions:**
+* **Q1 (alpha's count during the pin) — right:** 3 at step a (manager, disk, net), 4 once `pinned` copies it, 1 after
+  the reload. The admin page's `weak_ptr` adds nothing; it sees alpha exactly as long as someone *else* keeps it alive.
+* **Q2 (what stays after count 0) — half right, third time this came up:** destroyed and fd closed at
+  `pinned.reset()`, yes. But I guessed the control block goes too because the object came from `make_unique`. It
+  stays in **both** cases, since the `weak_ptr` needs it to answer "expired?". What differs is the **object's own
+  bytes**: a separate allocation (made by `make_unique`, then promoted) is freed at count 0; under `make_shared` they
+  stay with the block until the last `weak_ptr` goes (`[6]` Q4's table).
+* **Q3 (why the list is weak) — wrong:** I said an owning list would keep the *configs* alive; it holds *checkers*, so
+  it would keep removed `net` alive (live 2, still notified, the list never shrinks). Checkers owning the manager as
+  well would be a cycle: nothing destroyed, LSan, fds ending at S+1. Part 2's bug 6, fixed earlier the same day.
+
+**What the review found:**
+1. **Pruning with saved positions.** I collected iterators to the expired entries, then erased them one by one. Each
+   `erase` shifts the tail left, so every saved position after the first points one slot off: with c1 and c2 removed it
+   erased **live c3** and kept dead c2, and the count still read 2. Only the *next* reload showed it (`c4 now on c`,
+   nothing for c3). My `main` removes one checker, so it couldn't see this. **Second round:** `m_members.erase(it);`
+   with the return value dropped: correct output by luck (a `vector` iterator is a pointer that now aims at the
+   element that slid in), invisible to ASan (no freed memory), caught at once by `-D_GLIBCXX_DEBUG`: `attempt to
+   compare a singular iterator to a past-the-end iterator`. Fix: `it = m_members.erase(it);`, notify-or-prune in one
+   pass.
+2. **A copy broke the live count.** The destructor decremented `liveCount`; the generated copy constructor didn't
+   increment it: one copy, both gone, `liveCount` = `18446744073709551615` (0 − 1 in a `size_t`). RAII's rule of three:
+   a class whose destructor maintains something decides what a copy means; here, no copies.
+3. **Unchecked `lock()->` on the admin page** in steps a and b (part 2's bug 5 again, same day): one helper that
+   locks once into a local, so the copy dies when it returns.
+4. **`shared_ptr<const Config>`** (configs are replaced, never edited, so the type says read-only), and `const` on
+   `current()` / `config()` / `listener_count()`.
 
 **Part 2 outcome (Dec 13): passed, all six found, two fixes needed a second round.** Final run: 0 warnings, ASan /
 UBSan / LSan clean, the six lines in order, `fds at start 4, at end 4`.
