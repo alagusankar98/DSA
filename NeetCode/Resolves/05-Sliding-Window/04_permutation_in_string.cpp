@@ -1,47 +1,40 @@
 bool checkInclusion(std::string_view s1, std::string_view s2) {
-    if(s1.size() > s2.size()) return false;
-
     const int n1 = static_cast<int>(s1.size());
-    
-    std::array<int, 26> s1Count{};
+    const int n2 = static_cast<int>(s2.size());
+    if(n1 > n2) return false;
+    std::array<uint16_t, 26> diffCount{};
     for(int i = 0; i < n1; i++) {
-        s1Count[s1[i] - 'a']++;
-        s1Count[s2[i] - 'a']--;
+        diffCount[static_cast<unsigned char>(s1[i]) - 'a']++;
+        diffCount[static_cast<unsigned char>(s2[i]) - 'a']--;
     }
 
     uint32_t matches = 0;
-    // For matches in s1Count
+    static constexpr uint32_t ALL_ONES = (1u << 26) - 1;
     for(int i = 0; i < 26; i++) {
-        if(s1Count[i] == 0) matches |= (1u << i);
+        if(diffCount[i] == 0) matches |= (1u << i);
     }
 
-    if(matches == 0x3FFFFFF) return true;
+    for(int right = n1, left = 0; right < n2; right++, left++) {
+        const int rightIdx = static_cast<unsigned char>(s2[right]) - 'a';
+        const int leftIdx = static_cast<unsigned char>(s2[left]) - 'a';
 
-    const int n2 = static_cast<int>(s2.size());
-    int right = n1;
-    int left = 0;
-    while(right < n2) {
-        // Ingest right character
-        const int rightCharIdx = s2[right] - 'a';
-        right++;
+        if(matches == ALL_ONES) return true;
+        if(rightIdx == leftIdx) continue; // Both nullify each other
 
-        // Spit out left character
-        const int leftCharIdx = s2[left] - 'a';
-        left++;
+        const uint32_t leftMask = (1u << leftIdx);
+        const uint32_t rightMask = (1u << rightIdx);
 
-        if(--s1Count[rightCharIdx] == 0) {
-            matches |= (1u << rightCharIdx);
+        if(++diffCount[leftIdx] == 0) {
+            matches |= leftMask;
         } else {
-            matches = matches & (~(1 << rightCharIdx));
+            matches = matches & (~leftMask);
         }
 
-        if(++s1Count[leftCharIdx] == 0) {
-            matches |= (1u << leftCharIdx);
+        if(--diffCount[rightIdx] == 0) {
+            matches |= rightMask;
         } else {
-            matches = matches & (~(1 << leftCharIdx));
+            matches = matches & (~rightMask);
         }
-
-        if(matches == 0x3FFFFFF) return true;
     }
-    return false;
+    return (matches == ALL_ONES);
 }

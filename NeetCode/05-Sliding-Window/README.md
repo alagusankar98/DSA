@@ -206,3 +206,10 @@ while (right < n) {
 
         Two things broke. The `1` should already have been gone (dropped when the stronger, newer `3` arrived), so after the 5 expired it sat in front by accident. And `push_front` puts the *newest* index at the front, so the front is no longer the oldest, and expired indices can hide behind it, never checked.
     * **Third try: the lifecycle above.** Back-popping with `>=` against the newcomer, `push_back` only: correct on 30k fuzzed cases and even with the first solve on every input pattern.
+* **Revisit (Dec 2026): rebuilding which end is which, from one anchor.** The model (a newcomer evicts the weaker old ones, the expired one leaves) came back cold; the *direction* didn't. What worked was deriving the ends in a chain, starting from the one fact that's easy to remember:
+    1. **The max is at the front** (that's where the answer is read).
+    2. → So **expiry is checked at the front**: the max is the longest survivor, the oldest index still in the deque, and only the oldest can fall out of the window.
+    3. → So **newcomers join at the back**: the front is the old end, so the young end is the back. The deque's indices increase front → back.
+    4. → So **the weaker old ones are culled from the back, before the push**: the newcomer meets the youngest survivors first, and they're the ones it can beat. Pop while `nums[back] <= nums[i]`, then `push_back(i)`.
+    * **The chain also runs forwards**, from "everything joins at the back": the back is the young end → the front is the old end → expiry happens at the front → each survivor at the front outlasted every later arrival, so it's bigger than all of them → the front is the max. Either direction rebuilds the same four steps; if one end is remembered, the other three follow.
+    * **The bug that cost the run:** the deque holds **indices** (expiry needs them), but the output is a **value**. `push_back(dq.front())` printed `1 1 4 4 6 7` for `[1,3,-1,-3,5,3,6,7]`, k = 3, instead of `3 3 5 5 6 7`: the front's index, not `nums[dq.front()]`. The last two "looked right" only because 6 and 7 sit at indices 6 and 7.

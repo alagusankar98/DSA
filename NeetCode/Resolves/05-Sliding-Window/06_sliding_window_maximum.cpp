@@ -1,25 +1,25 @@
 std::vector<int> maxSlidingWindow(const std::vector<int>& nums, int k) {
     const int n = static_cast<int>(nums.size());
-    const int kWindowLength = (n - k + 1);
+    const int numWindows = (n - k + 1);
     std::vector<int> resultVector;
-    resultVector.reserve(kWindowLength);
-    
-    // front has the max Idx
+    resultVector.reserve(numWindows);
+
     std::deque<int> maxQueue;
 
-    for(int right = 0; right < n; right++) {
-        const int left = (right - k + 1);
+    for(int i = 0; i < n; i++) {
+        const int lastValidIdx = (i - k) + 1;
 
-        // Clear expired max indices before anything else
-        if(!maxQueue.empty() && maxQueue.front() < left) maxQueue.pop_front();
+        // Cull smaller elements before storing current element at front
+        while(!maxQueue.empty() && (nums[i] >= nums[maxQueue.back()])) maxQueue.pop_back();
 
-        // Clear weaker indices from back before inserting new element
-        // >= so that it culls older duplicates as well
-        while(!maxQueue.empty() && nums[right] >= nums[maxQueue.back()]) maxQueue.pop_back();
+        maxQueue.push_back(i);
 
-        maxQueue.push_back(right);
+        // Cull expired indices (if works here because only one index expires every iteration)
+        if(!maxQueue.empty() && maxQueue.front() < lastValidIdx) maxQueue.pop_front();
 
-        if(left >= 0) resultVector.push_back(nums[maxQueue.front()]);
+
+        if(lastValidIdx >= 0) resultVector.push_back(nums[maxQueue.front()]);
     }
+
     return resultVector;
 }

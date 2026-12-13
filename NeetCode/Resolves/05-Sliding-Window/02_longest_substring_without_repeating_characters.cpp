@@ -2,17 +2,17 @@ int lengthOfLongestSubstring(std::string_view s) {
     const int n = static_cast<int>(s.size());
     int left = 0;
     int right = left;
-    std::array<int, 256> idxMap{};
     int maxCount = 0;
+    std::array<int, 256> charIdxMap{};
 
     while(right < n) {
-        if(idxMap[s[right]] != 0) {
+        int rightIdx = static_cast<unsigned char>(s[right]);
+        if(charIdxMap[rightIdx] != 0) {
             // Already seen this character
-            // KEEP left forward and not go back
-            left = std::max(left, idxMap[s[right]]);
+            left = std::max(left, charIdxMap[rightIdx]);
         }
         maxCount = std::max(maxCount, (right - left + 1));
-        idxMap[s[right]] = right + 1;
+        charIdxMap[rightIdx] = right + 1;
         right++;
     }
     return maxCount;
