@@ -1,13 +1,13 @@
-int maxDepth(TreeNode* root) {
+int maxDepth(TreeNode* root, int& diameter) {
     if(!root) return 0;
 
-    return std::max(1 + maxDepth(root->left), 1 + maxDepth(root->right));
+    int maxLeft = maxDepth(root->left, diameter);
+    int maxRight = maxDepth(root->right, diameter);
+    diameter = std::max(diameter, maxLeft + maxRight);
+    return 1 + std::max(maxLeft, maxRight);
 }
 int diameterOfBinaryTree(TreeNode* root) {
-    if(!root) return 0;
-
-    int maxRight = maxDepth(root->right);
-    int maxLeft = maxDepth(root->left);
-
-    return std::max(maxRight + maxLeft, std::max(diameterOfBinaryTree(root->right), diameterOfBinaryTree(root->left)));
+    int diameter = 0;
+    maxDepth(root, diameter);
+    return diameter;
 }
