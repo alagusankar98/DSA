@@ -27,7 +27,19 @@
 //
 // FOUND:
 //
-//
+// log did not have a custom destructor to call counterpart for open
+// line allocated an array, so char[] should be used so that unique_ptr's default destructor uses delete[]
+// Both Manager and Checker were storing references as shared_ptr which results in a cycle.
+// Will result in either a large recursive call in destructor or resources not getting released.
+// Replaced with weak_ptr
+// Same for admin_view and status_view
+// worker_config() creates a shared_ptr on a raw pointer resource.
+// This is valid ONLY if no one else owns the same raw pointer which isn't the case here.
+// cfg already owns the same resource. 
+// If both own the same resource separately, the first one to go out of scope deletes the resource.
+// (This is why I had concerns calling worker.reset(), which normally clears raw resource. What if cfg also had ownership to this at the same point?)
+// Access status_view and admin_view correctly after checking expiry
+// 
 
 #include <cerrno>
 #include <cstdio>
@@ -70,17 +82,23 @@ std::unique_ptr<Config> load_config(const std::string& host) {
     return std::make_unique<Config>(host, "/dev/null");
 }
 
+struct CustomFileCloser {
+    void operator() (FILE* ptr) {
+        std::fclose(ptr);
+    }
+};
+
 // ---- an audit line for every reload ----
 void audit(const std::string& from, const std::string& to) {
-    std::unique_ptr<char> line(new char[128]);
+    std::unique_ptr<char[]> line(new char[128]);
     std::snprintf(line.get(), 128, "reload %s -> %s", from.c_str(), to.c_str());
-    std::unique_ptr<FILE> log(std::fopen("/dev/null", "a"));
+    std::unique_ptr<FILE, CustomFileCloser> log(std::fopen("/dev/null", "a"));
     if (log) std::fprintf(log.get(), "%s\n", line.get());
     std::cout << line.get() << "\n";
 }
 
 // ---- a worker keeps the config it started with, even across a reload ----
-std::shared_ptr<Config> worker_config(Config* active) {
+std::shared_ptr<Config> worker_config(const std::shared_ptr<Config>& active) {
     return std::shared_ptr<Config>(active);
 }
 
@@ -88,11 +106,11 @@ std::shared_ptr<Config> worker_config(Config* active) {
 struct Checker;
 struct Manager {
     std::shared_ptr<Config> current;
-    std::vector<std::shared_ptr<Checker>> checkers;
+    std::vector<std::weak_ptr<Checker>> checkers;
 };
 struct Checker {
     std::string name;
-    std::shared_ptr<Manager> manager;
+    std::weak_ptr<Manager> manager;
 };
 
 void run_server_once() {
@@ -110,17 +128,18 @@ int main() {
 
     std::shared_ptr<Config> cfg = load_config("alpha.internal");
     std::weak_ptr<Config> admin_view = cfg;          // the admin page: must never keep a config alive
-    const Config* status_view = cfg.get();           // the status line: watches the config it was set up with
+    std::weak_ptr<Config> status_view = cfg;           // the status line: watches the config it was set up with
 
-    std::shared_ptr<Config> worker = worker_config(cfg.get());
-
+    std::shared_ptr<Config> worker = worker_config(cfg);
     audit(cfg->host, "beta.internal");
     cfg = load_config("beta.internal");
     std::cout << "worker still uses " << worker->host << "\n";
-    worker.reset();                                   // the worker finished its run
+    worker.reset();                              // the worker finished its run
 
-    std::cout << "status: " << status_view->host << "\n";
-    std::cout << "admin: " << admin_view.lock()->host << "\n";
+    auto status_view_shared = status_view.lock();
+    std::cout << "status: " << (!status_view_shared.get() ? "config gone" : status_view_shared->host) << "\n";
+    auto admin_view_shared = admin_view.lock();
+    std::cout << "admin: " << (!admin_view_shared.get() ? "config reloaded, refresh" : admin_view_shared->host) << "\n";
 
     run_server_once();
 

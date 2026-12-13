@@ -793,4 +793,35 @@ config someone else is holding), and what a weak reference keeps allocated after
 **Part 2, debug (`09_capstone_debug_reload.cpp`, the assistant's program):** one reload run with six planted
 ownership bugs, 0 warnings at compile time. I find each one (gdb first, then the sanitizer report), name the mistake,
 and fix it with the right tool for that part. Done when it prints the intended lines, is sanitizer-clean and leak-free,
-and the fd count ends where it started. *The bug list goes here only after I've finished.*
+and the fd count ends where it started.
+
+**Part 2 outcome (Dec 13): passed, all six found, two fixes needed a second round.** Final run: 0 warnings, ASan /
+UBSan / LSan clean, the six lines in order, `fds at start 4, at end 4`.
+
+| # | The planted bug | What the sanitizer showed | Fix |
+| - | --------------- | ------------------------- | --- |
+| 1 | `std::unique_ptr<FILE>` on `fopen`: the default deleter `delete`s what `malloc` made (and never `fclose`s) | `alloc-dealloc-mismatch (malloc vs operator delete)` | a deleter struct calling `fclose` |
+| 2 | `std::unique_ptr<char>` holding `new char[128]` | `alloc-dealloc-mismatch (operator new [] vs operator delete)` | `unique_ptr<char[]>` |
+| 3 | `worker_config(cfg.get())` built a `shared_ptr` from a raw pointer `cfg` already owned: two control blocks, so the reload freed alpha under the worker | `SEGV` reading `worker->host` (the freed string read inside libc) | the function takes `const shared_ptr<Config>&` and returns a share |
+| 4 | the status line kept a raw `const Config*`: no way to ask "still alive?" | `SEGV` reading `status_view->host` after `worker.reset()` | `weak_ptr` + `lock()` |
+| 5 | the admin page's `weak_ptr` was used as `lock()->host` with no check | `SEGV on unknown address 0x000000000008` (a null `shared_ptr`) | check the locked copy before use |
+| 6 | `Manager` and `Checker` held `shared_ptr`s to each other | LeakSanitizer, and the fd count ended one high | `weak_ptr` (I made both directions weak) |
+
+**Where I went wrong on the way:**
+* **Bug 3, first round:** I fixed `main` (copied `cfg` directly) and left `worker_config(Config*)` unchanged, so the
+  trap stayed in the code for the next caller. Fixing the *part* means changing its signature to take what the caller
+  already owns.
+* **Bug 5, first round:** `expired()` and then `lock()->`, two steps: exactly what `[4]` and §2 warn about (safe with one
+  thread, a race once a reload runs on another). Second round: lock once into a local, then branch. Better still,
+  `if (auto c = w.lock()) … else …`, so the locked copy dies at the brace instead of pinning the config to the end of
+  `main`.
+* **Bug 6, the reason:** I wrote that a cycle causes "a large recursive call in the destructor or resources not
+  released". Only the second: in a cycle no count reaches 0, so **no destructor runs at all**. (The recursion is a
+  different problem: destroying a long chain of `unique_ptr`s, `[4]` / Tries `[1]`.) And **one** weak direction is
+  enough: with only `Checker → Manager` weak and the list left as `shared_ptr`, the run was still clean (measured).
+  Which side is weak follows ownership: the server owns checkers, so the manager's list is the weak side (part 1's Q3).
+* **The admin page and the status line are separate bugs:** one had the wrong type (raw), the other the right type used
+  wrong (an unchecked `lock()`). At first I wrote them up as one.
+* While hunting I first assumed the status line had to keep alpha alive to print anything; it's the other way round:
+  alpha dying at `worker.reset()` is correct, and the status line's job is to *notice*. A raw pointer can't, which is
+  what made it the bug.
