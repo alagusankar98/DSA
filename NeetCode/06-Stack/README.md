@@ -142,6 +142,23 @@ Some architectural problems require shifting data back and forth between two sta
 * **The Struggle & Insights:**
     * **Why is this a Stack Problem?** Initially tried to physically `pop()` merged fleets. Then realized a physical stack isn't actually needed. Tracking `double prevBottleNeckTime = std::numeric_limits<double>::min();` completely mimics the `.top()` of a stack without needing memory allocation or pop loops. A variable and a counter achieve the exact same state machine as a full stack.
     * **Sorting Paired Data:** Learned how to safely tie derivative data (`hoursRemaining`) to its original sorting key (`position`) by packing them into a `std::vector<std::pair<int, double>>`. Since `std::sort` inherently evaluates `.first`, the pairing is perfectly maintained.
+* **Re-solve (Dec 2026): the one-line rule for the counting loop.**
+    * **"If I take more time than the guy ahead of me, I start a new fleet."** Everything in the loop follows from that sentence:
+        * **"The guy ahead of me"** is the *fleet* ahead, and its arrival time is the bottleneck. Name it for that (`aheadArrival`), not `minRemainingTime`: it only ever goes **up**, a running max, so a "min" name makes the comparison read backwards.
+        * **"More time" is strict `>`.** Taking less time or *the same* time means I catch up (or arrive together) and join that fleet; nothing changes. One lane, no overtaking: I can never arrive before the fleet ahead.
+        * **"I start a new fleet"** means `fleetCount++` and I become the guy ahead for everyone behind me: `aheadArrival = myTime`. Joining cars never update it.
+        * **Start at `0.0`:** the first car has nobody ahead, so nothing blocks it; every real time is `> 0`, so it always starts fleet 1. (`numeric_limits<double>::min()` above also works, but it's the smallest *positive* double, not the most negative: that's `lowest()`. Plain `0.0` says what's meant. Same trap, with real damage, in `08-Trees/README.md` → `[11] Validate Binary Search Tree`.)
+    * **Trace:** target 12, positions `[10,8,0,5,3]`, speeds `[2,4,1,1,3]`, sorted front to back:
+
+        | Car | myTime | aheadArrival | myTime > ahead? | Fleets |
+        | ---- | ---- | ---- | ---- | ---- |
+        | 10 | 1 | 0 | yes, new | 1 (ahead = 1) |
+        | 8 | 1 | 1 | no, equal: joins | 1 |
+        | 5 | 7 | 1 | yes, new | 2 (ahead = 7) |
+        | 3 | 3 | 7 | no: stuck behind 5 | 2 |
+        | 0 | 12 | 7 | yes, new | 3 |
+
+        The car at 3 is why it's the fleet ahead, not the car ahead: its own time (3) beats everything but the first fleet, yet it's stuck behind the car at 5.
 
 ### [6] Largest Rectangle in Histogram
 

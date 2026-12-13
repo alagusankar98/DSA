@@ -4,20 +4,17 @@ bool isValid(std::string_view s) {
 
     for(const char c : s) {
         switch(c) {
-            case ')':
-                if(bracketStack.empty() || bracketStack.back() != '(') return false;
-                bracketStack.pop_back();
-                break;
-            case '}':
-                if(bracketStack.empty() || bracketStack.back() != '{') return false;
-                bracketStack.pop_back();
-                break;
-            case ']':
-                if(bracketStack.empty() || bracketStack.back() != '[') return false;
+            case '(' : bracketStack.push_back(')'); break;
+            case '{' : bracketStack.push_back('}'); break;
+            case '[' : bracketStack.push_back(']'); break;
+            case ']' :
+            case ')' :
+            case '}' :
+                if(bracketStack.empty() || bracketStack.back() != c) return false;
                 bracketStack.pop_back();
                 break;
             default:
-                bracketStack.push_back(c);
+                return false;
                 break;
         }
     }

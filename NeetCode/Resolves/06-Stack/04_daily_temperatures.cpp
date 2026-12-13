@@ -1,23 +1,18 @@
 std::vector<int> dailyTemperatures(const std::vector<int>& temperatures) {
     const int n = static_cast<int>(temperatures.size());
-    using valIdxPair = std::pair<int, int>;
-    std::vector<valIdxPair> temperatureStack;
+    std::vector<int> resultVector(n);
+
+    std::vector<int> temperatureStack;
     temperatureStack.reserve(n);
 
-    std::vector<int> resultVector(n, 0);
-
     for(int i = 0; i < n; i++) {
-        while(!temperatureStack.empty() && temperatures[i] > temperatureStack.back().first) {
-            const auto [_, oldIdx] = temperatureStack.back(); temperatureStack.pop_back();
-            resultVector[oldIdx] = (i - oldIdx);
+        const int currentTemperature = temperatures[i];
+        while(!temperatureStack.empty() && currentTemperature > temperatures[temperatureStack.back()]) {
+            const int old_idx = temperatureStack.back();
+            resultVector[old_idx] = i - old_idx;
+            temperatureStack.pop_back();
         }
-        temperatureStack.emplace_back(temperatures[i], i);
+        temperatureStack.push_back(i);
     }
-
-    // while(!temperatureStack.empty()) {
-    //     const auto [_, oldIdx] = temperatureStack.back(); temperatureStack.pop_back();
-    //     resultVector[oldIdx] = 0;
-    // }
-
     return resultVector;
 }

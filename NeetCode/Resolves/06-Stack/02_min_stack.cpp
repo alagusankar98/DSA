@@ -4,26 +4,26 @@ private:
         int min;
         int val;
     };
-    std::stack<MinValPair> m_minStack;
+    std::vector<MinValPair> m_minStack;
 public:
     MinStack() {
-        
+        m_minStack.reserve(30000);
     }
     
     void push(int value) {
-        int minVal = m_minStack.empty() ? value : std::min(m_minStack.top().min, value);
-        m_minStack.emplace(minVal, value);
+        int minVal = (m_minStack.empty()) ? value : std::min(value, m_minStack.back().min);
+        m_minStack.emplace_back(minVal, value);
     }
     
     void pop() {
-        m_minStack.pop();
+        m_minStack.pop_back();
     }
     
     int top() {
-        return m_minStack.top().val;
+        return m_minStack.back().val;
     }
     
     int getMin() {
-        return m_minStack.top().min;
+        return m_minStack.back().min;
     }
 };
