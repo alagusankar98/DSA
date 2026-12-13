@@ -25,37 +25,56 @@ while (left <= right) {
 return -1; // Not found
 ```
 
-### The Convergence Rule (where `left` and `right` land on a miss)
-Rewrite every closed-interval search (`left <= right`, `mid ± 1`) as one question `P(mid)`: "do I move `left`?"
+### The Convergence Rule (how to set up any closed-interval search)
+Every closed-interval search (`left <= right`, `mid ± 1`) is built in five steps. Get them in order and the `if`, the pointer moves and the return value all follow; skip one and the search silently answers a different question.
+
+**1. The predicate (the "variant").** A yes/no question asked about **one index**: `P(i)`. It looks at `nums[i]` (or at `i` itself, when the "array" is a range of answers, like Koko's speeds) and nothing else: no neighbours, no pointers. Apply it to every index and the array becomes a row of T/F.
 ```
-if (P(mid)) left = mid + 1; else right = mid - 1;
+nums:  1  3  4  6  7  9        question: "first value >= 6"
+P(i) = nums[i] >= 6
+P:     F  F  F  T  T  T
 ```
-If `P` is **monotonic** over the range (all True, then all False), the loop is fully deterministic:
+The loop never computes the whole row; it samples it at `mid`. **Writing the row out for a 5-element input is the setup step**, before any code.
+
+**2. The row must be monotonic: one block, then the other.** `F…F T…T` or `T…T F…F`, exactly one switch point. Binary search looks at one cell and throws away a whole half on the strength of it: seeing F at `mid` in an `F…F T…T` row means "everything left of `mid` is F too", which is only true if the row never switches back. A second switch means a discarded half may hold the answer, and the loop converges somewhere meaningless.
+* **Measured break:** Find Minimum with `P = nums[i] < nums[n-1]` (`<` instead of `<=`). The last element compares with itself and comes out F, so `[3,4,5,1,2]` gives `F F F T F`: not monotonic. Over every rotation of sizes 1–6 it fails exactly when the minimum is the last element (`[2,3,4,1]` → `F F F F`): the only T was the answer itself, P erased it, and `left` runs to `n`, out of bounds. With `<=` the last cell is always T, so the row is `F…F T…T` for every rotation.
+* **The test:** walk the row left to right; if T/F flips more than once on any input, change P.
+
+**3. Where the pointers move: each pointer jumps over its own group only.** Call the first block the *left group* and the second the *right group*. `left` only ever jumps over left-group cells, `right` only over right-group cells:
 ```
-P:   T  T  T  T  F  F  F
-              ↑  ↑
-          right  left
+if (mid is in the left group) left = mid + 1;   // the answer boundary is to the right
+else                          right = mid - 1;  // mid is right-group: the boundary is here or to the left
 ```
-* **`right` ends on the last True, `left` on the first False, and they always end adjacent: `left == right + 1`.**
-* **Why:** `left` only moves past an index after seeing `P` True there, and `right` only moves past one after seeing `P` False. Everything left of `left` is known True, everything right of `right` is known False. The loop runs until nothing is unknown, so they cross by exactly one.
-* **Trace:** `[1,2,3,4,6,7,8]`, target `5`, `P = nums[mid] < 5`:
+Whether the left group is the Ts or the Fs depends on how P was phrased; it doesn't matter. Find which value the left group has in your row, and that's the branch that moves `left`. Getting this backwards (moving `left` past a right-group cell) throws the boundary away on the first step: `[4,5,1,2,3]`, `P = nums[i] <= 3` (`F F T T T`), with T moving `left`, jumps `left` over index 2, the minimum, and returns 3.
+
+**4. Where they land.** Always the same place, whatever the input:
+```
+P:     F  F  F  T  T  T
+             ↑  ↑
+         right  left
+```
+* **`left` ends on the first cell of the right group; `right` ends on the last cell of the left group; `left == right + 1`.**
+* **Why:** `left` only passes a cell after seeing it's left-group, and `right` only after seeing it's right-group. So everything before `left` is known left-group and everything after `right` is known right-group. The loop runs until no cell is unknown, so they cross by exactly one, on the switch point.
+* **Trace** (the row above, `P = nums[i] >= 6`, F = left group):
 
 | left | right | mid | nums[mid] | P | Move |
 | ---- | ---- | ---- | ---- | ---- | ---- |
-| 0 | 6 | 3 | 4 | T | left = 4 |
-| 4 | 6 | 5 | 7 | F | right = 4 |
-| 4 | 4 | 4 | 6 | F | right = 3 |
+| 0 | 5 | 2 | 4 | F | left = 3 |
+| 3 | 5 | 4 | 7 | T | right = 3 |
+| 3 | 3 | 3 | 6 | T | right = 2 |
 
-  Ends `left = 4` (value 6, the insertion point, same as `std::lower_bound`), `right = 3` (value 4, last below).
-* **The bounds caveat:** if `P` is True everywhere, `left` ends at `hi + 1`; if False everywhere, `right` ends at `lo − 1`. **A pointer used after the loop gets bounds-checked before it indexes anything.**
-* **Choosing `P` is the whole problem.** Decide which side the `==` case belongs to: that moves the split by one. Then read the answer off `left` (first False) or `right` (last True).
+  Ends `left = 3` (value 6, the first T), `right = 2` (value 4, the last F).
 
-| Problem | `P(mid)` (True → move `left`) | Answer |
-| ---- | ---- | ---- |
-| [1] Binary Search, target missing | `nums[mid] < target` | `left` = insertion point |
-| [2] Search a 2D Matrix (row pass) | `matrix[mid][0] < target` (`==` is a hit) | `right` = the row, if `right >= 0` |
-| [3] Koko Eating Bananas | `hours(mid) > h` (too slow) | `left` = slowest speed that works |
-| [4] Find Minimum in Rotated Sorted Array | `nums[mid] > nums[n-1]` (in the rotated-off high part) | `left` = the minimum (never out of range: `P(n-1)` is False) |
+**5. Read the answer off the pointer that lands on it.** Want the first cell of the second block? `left`. The last cell of the first block? `right`. And return what the problem asks for: the index, or `nums[pointer]`.
+* **The bounds caveat:** if the whole row is left-group, `left` ends at `hi + 1`; if it's all right-group, `right` ends at `lo − 1`. **A pointer used after the loop gets bounds-checked before it indexes anything**, unless P guarantees both groups exist (Find Minimum: the last cell is always right-group).
+* **The `==` case decides the split.** Putting equality in the left or right group moves the switch point by one (Koko: `hours <= h` vs `hours < h` returns 4 vs 6). Decide it in step 1, on purpose.
+
+| Problem | Left group (`left` jumps it) | Right group (`right` jumps it) | Answer |
+| ---- | ---- | ---- | ---- |
+| [1] Binary Search, target missing | `nums[mid] < target` | `nums[mid] >= target` | `left` = insertion point |
+| [2] Search a 2D Matrix (row pass) | `matrix[mid][0] < target` (`==` is a hit) | `matrix[mid][0] > target` | `right` = the row, if `right >= 0` |
+| [3] Koko Eating Bananas | `hours(mid) > h` (too slow) | `hours(mid) <= h` (works) | `left` = slowest speed that works |
+| [4] Find Minimum in Rotated Sorted Array | `nums[mid] > nums[n-1]` (rotated-off high part) | `nums[mid] <= nums[n-1]` | `nums[left]`, never out of range (`n-1` is always right-group) |
 
 ### The C++ STL Mastery (`<algorithm>`)
 As a Systems Engineer, you must know that C++ provides natively optimized Binary Search functions. If a problem is a trivial binary search, you can often use these. If the problem asks you to *implement* it, knowing these exist proves your STL mastery.

@@ -1,33 +1,25 @@
-int64_t eatBananasAtKSpeed(const std::vector<int>& piles, int k) {
-    int64_t totalHours = 0;
-    for(const int bananas : piles) {
-        totalHours += static_cast<int64_t>((bananas + k - 1) / k);
-    }
-    return totalHours;
-}
 int minEatingSpeed(const std::vector<int>& piles, int h) {
-    int maxElement = std::numeric_limits<int>::min();
-    for(const int element : piles) {
-        if(maxElement < element) {
-            maxElement = element;
-        }
+    int maxElement = 0;
+    for(const int pile : piles) {
+        maxElement = std::max(maxElement, pile);
     }
 
     int left = 1;
     int right = maxElement;
-
     while(left <= right) {
-        const int mid = left + (right - left) / 2;
-        const int64_t currentFinish = eatBananasAtKSpeed(piles, mid);
+        const int k = left + (right - left) / 2;
+        int64_t totalHours = 0;
+        for(const int pile : piles) {
+            totalHours += (static_cast<int64_t>(pile + k - 1) / k);
+        }
 
-        if(currentFinish <= h) {
-            // Koko finished very fast
-            right = mid - 1;
+        if(totalHours <= h) {
+            right = k - 1;
         } else {
-            left = mid + 1;
+            left = k + 1;
         }
     }
-    // left points speed which takes Koko slightly faster than h
-    // right points speed which takes Koko slightly slower than h
+
+    // First value that makes (totalHours <= h) true
     return left;
 }

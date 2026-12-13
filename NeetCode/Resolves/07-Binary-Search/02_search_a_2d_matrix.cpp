@@ -1,39 +1,36 @@
 bool searchMatrix(const std::vector<std::vector<int>>& matrix, int target) {
-    if(matrix.empty()) return false;
+    if(matrix.empty() || matrix[0].empty()) return false;
     const int rows = static_cast<int>(matrix.size());
     const int columns = static_cast<int>(matrix[0].size());
 
-    // Find row idx first
-    int targetRowIdx = 0;
+    int matchRow = -1;
     int left = 0;
     int right = rows - 1;
-
     while(left <= right) {
-        targetRowIdx = left + (right - left) / 2;
+        const int mid = left + (right - left) / 2;
 
-        if(matrix[targetRowIdx][0] == target) {
-            return true;
-        } else if(matrix[targetRowIdx][0] < target) {
-            left = targetRowIdx + 1;
+        if(matrix[mid][0] <= target && matrix[mid][columns - 1] >= target) {
+            matchRow = mid;
+            break;
+        } else if(matrix[mid][0] > target) {
+            right = mid - 1;
         } else {
-            right = targetRowIdx - 1;
+            left = mid + 1;
         }
     }
 
-    targetRowIdx = right;
-    if(targetRowIdx < 0) return false;
+    if(matchRow == -1) return false; // No row match
     left = 0;
     right = columns - 1;
-
     while(left <= right) {
-        const int targetColIdx = left + (right - left) / 2;
+        const int mid = left + (right - left) / 2;
 
-        if(matrix[targetRowIdx][targetColIdx] == target) {
+        if(matrix[matchRow][mid] == target) {
             return true;
-        } else if(matrix[targetRowIdx][targetColIdx] < target) {
-            left = targetColIdx + 1;
+        } else if(matrix[matchRow][mid] < target) {
+            left = mid + 1;
         } else {
-            right = targetColIdx - 1;
+            right = mid - 1;
         }
     }
 
