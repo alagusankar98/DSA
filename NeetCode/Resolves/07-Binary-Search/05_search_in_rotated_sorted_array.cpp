@@ -1,39 +1,33 @@
-int search(const std::vector<int>& nums, int target) {
-    if(nums.empty()) return -1;
+int search(vector<int>& nums, int target) {
     const int n = static_cast<int>(nums.size());
     int left = 0;
     int right = n - 1;
-    const int lastElement = nums[n - 1];
-    // Variant: (current <= lastElement)
-    // [4, 5, 6, 0, 1, 2] -> [F, F, F, T, T, T]
-    // True variant -> Move search space to left -> Update right
-    // False variant -> Move right
-    // left converges to first value that makes criterion true
-    // right converges to last value that makes criterion false
-
+    
     while(left <= right) {
         const int mid = left + (right - left) / 2;
 
-        if(nums[mid] <= lastElement) {
-            right = mid - 1;
-        } else {
-            left = mid + 1;
-        }
-    }
+        if(nums[mid] == target) return mid;
 
-    const int arrayBegin = left;
-    int rotatedLeft = (left - arrayBegin + n) % n;
-    int rotatedRight = (right - arrayBegin + n) % n;
-    while(rotatedLeft <= rotatedRight) {
-        const int mid = rotatedLeft + (rotatedRight - rotatedLeft) / 2;
-        const int currentNum = nums[(mid + arrayBegin) % n];
+        if(nums[left] <= nums[mid]) {
+            // Left half is sorted
 
-        if(currentNum == target) {
-            return (mid + arrayBegin) % n;
-        } else if(currentNum < target) {
-            rotatedLeft = mid + 1;
+            // Check if target is in left range
+            if(nums[left] <= target && nums[mid] > target) {
+                // Search in left half
+                right = mid - 1;
+            } else {
+                left = mid + 1;
+            }
         } else {
-            rotatedRight = mid - 1;
+            // Right half is sorted
+
+            // Check if target is in right range
+            if(nums[mid] < target && nums[right] >= target) {
+                // Search in right half
+                left = mid + 1;
+            } else {
+                right = mid - 1;
+            }
         }
     }
     return -1;

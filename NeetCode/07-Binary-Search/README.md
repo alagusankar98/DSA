@@ -36,7 +36,7 @@ P:     F  F  F  T  T  T
 ```
 The loop never computes the whole row; it samples it at `mid`. **Writing the row out for a 5-element input is the setup step**, before any code.
 
-**2. The row must be monotonic: one block, then the other.** `F…F T…T` or `T…T F…F`, exactly one switch point. Binary search looks at one cell and throws away a whole half on the strength of it: seeing F at `mid` in an `F…F T…T` row means "everything left of `mid` is F too", which is only true if the row never switches back. A second switch means a discarded half may hold the answer, and the loop converges somewhere meaningless.
+**2. The row must be monotonic: one block, then the other.** `F…F T…T` or `T…T F…F`, at most one switch point. **A single solid block (`F F F F`) is still monotonic**: it has zero switches and just means one group is **empty**, so the boundary sits at an end of the array. It isn't a failed predicate. Binary search looks at one cell and throws away a whole half on the strength of it: seeing F at `mid` in an `F…F T…T` row means "everything left of `mid` is F too", which is only true if the row never switches back. A second switch means a discarded half may hold the answer, and the loop converges somewhere meaningless.
 * **Measured break:** Find Minimum with `P = nums[i] < nums[n-1]` (`<` instead of `<=`). The last element compares with itself and comes out F, so `[3,4,5,1,2]` gives `F F F T F`: not monotonic. Over every rotation of sizes 1–6 it fails exactly when the minimum is the last element (`[2,3,4,1]` → `F F F F`): the only T was the answer itself, P erased it, and `left` runs to `n`, out of bounds. With `<=` the last cell is always T, so the row is `F…F T…T` for every rotation.
 * **The test:** walk the row left to right; if T/F flips more than once on any input, change P.
 
@@ -66,7 +66,7 @@ P:     F  F  F  T  T  T
   Ends `left = 3` (value 6, the first T), `right = 2` (value 4, the last F).
 
 **5. Read the answer off the pointer that lands on it.** Want the first cell of the second block? `left`. The last cell of the first block? `right`. And return what the problem asks for: the index, or `nums[pointer]`.
-* **The bounds caveat:** if the whole row is left-group, `left` ends at `hi + 1`; if it's all right-group, `right` ends at `lo − 1`. **A pointer used after the loop gets bounds-checked before it indexes anything**, unless P guarantees both groups exist (Find Minimum: the last cell is always right-group).
+* **The bounds caveat:** if the whole row is left-group, `left` ends at `hi + 1`; if it's all right-group, `right` ends at `lo − 1`. **A pointer used after the loop gets bounds-checked before it indexes anything**, unless P guarantees **the group it lands in is never empty**. Find Minimum's `P = nums[i] > nums[n-1]` does: the last cell is always F, so the F group always exists and `left` (its first cell) is always a real index. The T group *can* be empty (an unrotated array gives `F F F F`), and that's fine: `left` stays at 0, the minimum. With `>=` the last cell lands in the T group instead: `[3,4,5,1,2]` gives `T T T F T` (two switches), and `[11,13,15,17]` gives `F F F T`, the wrong way round for a search where T moves `left`, so `right` ran to −1 and `nums[right]` read out of bounds.
 * **The `==` case decides the split.** Putting equality in the left or right group moves the switch point by one (Koko: `hours <= h` vs `hours < h` returns 4 vs 6). Decide it in step 1, on purpose.
 
 | Problem | Left group (`left` jumps it) | Right group (`right` jumps it) | Answer |
@@ -75,6 +75,35 @@ P:     F  F  F  T  T  T
 | [2] Search a 2D Matrix (row pass) | `matrix[mid][0] < target` (`==` is a hit) | `matrix[mid][0] > target` | `right` = the row, if `right >= 0` |
 | [3] Koko Eating Bananas | `hours(mid) > h` (too slow) | `hours(mid) <= h` (works) | `left` = slowest speed that works |
 | [4] Find Minimum in Rotated Sorted Array | `nums[mid] > nums[n-1]` (rotated-off high part) | `nums[mid] <= nums[n-1]` | `nums[left]`, never out of range (`n-1` is always right-group) |
+
+### Choosing P: draw the arrow (one template, one decision)
+Choosing a comparison by trying `<`, `<=`, `>`, `>=` in turn and checking each row is slow and error-prone: four candidates, two inputs, and a pointer to pick afterwards. Fix the template instead, so the comparison is the **only** thing left to decide:
+```
+if (P(mid)) right = mid - 1; else left = mid + 1;   // never changes
+return left;                                         // never changes: left lands on the first T
+```
+Then build P with a pen, from a tiny example:
+1. **Find the answer by eye and put an arrow on it.**
+2. **Mark the arrow cell and everything to its right T, everything to its left F.** That's the row the search must see, `F…F T…T`, drawn before any code.
+3. **Find the comparison on `nums[i]` that produces exactly that row**, and check it cell by cell.
+4. **Plug it in.** `left` lands on the arrow, because the arrow is the first T.
+```
+nums:  4  5  1  2  3        Find Minimum: the answer is 1
+             ↓
+row:   F  F  T  T  T        what do 1, 2, 3 share that 4, 5 don't?  ≤ 3, the last element
+P = nums[i] <= nums[n-1]    check: 4 F, 5 F, 1 T, 2 T, 3 T  ✓
+```
+Two one-cell checks finish it:
+* **Is the arrow cell itself T?** This settles `<` vs `<=` (where `==` goes).
+* **Is the last cell always T?** Then `left` can never leave the array. If it can't be guaranteed (the answer may not exist), check `left < n` before indexing.
+
+| Problem | Arrow on | Row | P | Last cell always T? |
+| ---- | ---- | ---- | ---- | ---- |
+| [1] Binary Search, target 5 in `1 3 5 7 9` | the 5 | `F F T T T` | `nums[i] >= target` | no: check `left < n && nums[left] == target` |
+| [3] Koko, `[3,6,7,11]`, h = 8 | speed 4 (of 1…11) | `F F F T … T` | `hours(speed) <= h` | yes: the max pile always works |
+| [4] Find Minimum | the minimum | `F F T T T` | `nums[i] <= nums[n-1]` | yes: `last <= last`. With `<` it's F, the out-of-bounds bug |
+
+**"The last X" questions** (last timestamp ≤ query, last row starting ≤ target): put the arrow on the cell **just after** the answer, the first one past it. P = `ts > query` (or `row first > target`), the template runs unchanged, and the answer is `left − 1`, if it's `>= 0`. Time Map, `[1,2,3,5]` at 4: row `F F F T`, `left = 3`, answer index 2 (timestamp 3). At 0: all T, `left − 1 = −1`, so return `""`.
 
 ### The C++ STL Mastery (`<algorithm>`)
 As a Systems Engineer, you must know that C++ provides natively optimized Binary Search functions. If a problem is a trivial binary search, you can often use these. If the problem asks you to *implement* it, knowing these exist proves your STL mastery.

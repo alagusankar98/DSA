@@ -13,33 +13,31 @@ public:
     
     std::string get(const std::string& key, int timestamp) const {
         if(auto it = m_keyValueMap.find(key); it != m_keyValueMap.end()) {
-            // Constraint: (current <= target)
-            // [1, 2, 3, 5]
-            // target: 3 -> [T, T, T, F]
-            // target: 4 -> [T, T, T, F]
-            // True Constraint -> Move right -> Update left
-            // False Constraint -> Move left -> Update right
-            // right -> last value that made constraint true
-            // left -> first value that made constraint false
-            // Needed: Last value that made constraint true
-
-            const int n = static_cast<int>(it->second.size());
-            if(timestamp >= it->second.back().first) return it->second.back().second;
-            if(timestamp < it->second.front().first) return "";
+            auto const& searchVector = it->second;
+            const int n = static_cast<int>(searchVector.size());
             int left = 0;
             int right = n - 1;
 
+            // Target: 4 : [1, 2, 4, 5] -> [1, 2, T, 5] -> [F, F, T, T]
+            // Target: 3 : [1, 2, 4, 5] -> [1, T, 4, 5] -> [F, T, T, T]
+            // Target: 6 : [1, 2, 4, 5] -> [1, 2, 4, 5] -> [T, T, T, T]
+            // Target: 0 : [1, 2, 4, 5] -> [F, F, F, F]
+            
             while(left <= right) {
                 const int mid = left + (right - left) / 2;
 
-                if(it->second[mid].first <= timestamp) {
-                    left = mid + 1;
-                } else {
+                if(searchVector[mid].first == timestamp) {
+                    return searchVector[mid].second;
+                } else if (searchVector[mid].first > timestamp) {
                     right = mid - 1;
+                } else {
+                    left = mid + 1;
                 }
             }
-            return (right >= 0) ? it->second[right].second : "";
+
+            return (left >= 0) ? searchVector[left].second : "";
         }
+
         return "";
     }
 };
