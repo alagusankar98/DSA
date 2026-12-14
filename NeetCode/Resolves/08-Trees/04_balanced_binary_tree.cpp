@@ -10,6 +10,6 @@ int balancedHelper(TreeNode* root) {
     return -1;
 }
 bool isBalanced(TreeNode* root) {
-    if(!root) return true;
-    return balancedHelper(root) != -1;
+    if(balancedHelper(root) == -1) return false;
+    return true;
 }

@@ -1,12 +1,10 @@
 TreeNode* invertTree(TreeNode* root) {
-    std::stack<TreeNode*> treeStack;
-    if(root) treeStack.push(root);
+    if(!root) return nullptr;
+    
+    std::swap(root->left, root->right);
 
-    while(!treeStack.empty()) {
-        TreeNode* node = treeStack.top(); treeStack.pop();
-        std::swap(node->left, node->right);
-        if(node->left) treeStack.push(node->left);
-        if(node->right) treeStack.push(node->right);
-    }
+    invertTree(root->left);
+    invertTree(root->right);
+
     return root;
 }

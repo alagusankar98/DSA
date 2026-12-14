@@ -6,13 +6,12 @@ int largestRectangleArea(const std::vector<int>& heights) {
 
     for(int i = 0; i <= n; i++) {
         const int currentHeight = (i == n) ? 0 : heights[i];
-        while(!heightStack.empty() && currentHeight < (heights[heightStack.back()])) {
+        while(!heightStack.empty() && currentHeight < heights[heightStack.back()]) {
             const int lastInside = i - 1;
             const int poppedHeight = heights[heightStack.back()];
             heightStack.pop_back();
             const int leftBoundary = heightStack.empty() ? -1 : heightStack.back();
-            const int width = (lastInside - leftBoundary);
-            maxArea = std::max(maxArea, (width * poppedHeight));
+            maxArea = std::max(maxArea, ((lastInside - leftBoundary) * poppedHeight));
         }
         heightStack.push_back(i);
     }
