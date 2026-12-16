@@ -3,6 +3,7 @@ bool checkInclusion(std::string_view s1, std::string_view s2) {
     const int n2 = static_cast<int>(s2.size());
     if(n1 > n2) return false;
     std::array<uint16_t, 26> diffCount{};
+
     for(int i = 0; i < n1; i++) {
         diffCount[static_cast<unsigned char>(s1[i]) - 'a']++;
         diffCount[static_cast<unsigned char>(s2[i]) - 'a']--;
@@ -15,26 +16,27 @@ bool checkInclusion(std::string_view s1, std::string_view s2) {
     }
 
     for(int right = n1, left = 0; right < n2; right++, left++) {
+        if(matches == ALL_ONES) return true;
+
         const int rightIdx = static_cast<unsigned char>(s2[right]) - 'a';
         const int leftIdx = static_cast<unsigned char>(s2[left]) - 'a';
+        if(rightIdx == leftIdx) continue; // Same character on left & right nullify below statements
 
-        if(matches == ALL_ONES) return true;
-        if(rightIdx == leftIdx) continue; // Both nullify each other
-
-        const uint32_t leftMask = (1u << leftIdx);
-        const uint32_t rightMask = (1u << rightIdx);
+        const int leftMask = (1u << leftIdx);
+        const int rightMask = (1u << rightIdx);
 
         if(++diffCount[leftIdx] == 0) {
             matches |= leftMask;
         } else {
-            matches = matches & (~leftMask);
+            matches &= (~leftMask);
         }
 
         if(--diffCount[rightIdx] == 0) {
             matches |= rightMask;
         } else {
-            matches = matches & (~rightMask);
+            matches &= (~rightMask);
         }
     }
+
     return (matches == ALL_ONES);
 }
