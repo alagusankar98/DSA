@@ -4,15 +4,17 @@ std::vector<int> twoSum(const std::vector<int>& numbers, int target) {
     int right = n - 1;
 
     while(left < right) {
-        int delta = target - (numbers[right] + numbers[left]);
-        if(delta == 0) {
+        const int sum = numbers[left] + numbers[right];
+
+        if(sum == target) {
             return {left + 1, right + 1};
-        } else if(delta < 0) {
-            right --;
-        } else {
+        } else if (sum < target) {
+            while(((left + 1) < right) && (numbers[left] == numbers[left + 1])) left++;
             left++;
+        } else {
+            while(((left + 1) < right) && (numbers[right] == numbers[right - 1])) right--;
+            right--;
         }
     }
-
     return {};
 }

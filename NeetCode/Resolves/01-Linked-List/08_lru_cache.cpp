@@ -8,19 +8,13 @@ class Node {
         Node() : key(-1), val(-1), prev(nullptr), next(nullptr) {}
         Node(int key_, int val_) : key(key_), val(val_), prev(nullptr), next(nullptr) {}
 };
+
 class LRUCache {
 private:
     Node* m_dummyHead;
     Node* m_dummyTail;
-    std::size_t m_maxSize;
     std::unordered_map<int, Node*> m_nodeMap;
-
-    void removeNode(Node* node) {
-        Node* prevNode = node->prev;
-        Node* nextNode = node->next;
-        prevNode->next = nextNode;
-        nextNode->prev = prevNode;
-    }
+    std::size_t m_maxSize;
 
     void insertAtHead(Node* node) {
         Node* nextNode = m_dummyHead->next;
@@ -30,14 +24,22 @@ private:
         nextNode->prev = node;
     }
 
-    Node* evictIfFullOrReturnTail() {
+    void removeNode(Node* node) {
+        Node* prevNode = node->prev;
+        Node* nextNode = node->next;
+        prevNode->next = nextNode;
+        nextNode->prev = prevNode;
+    }
+
+    Node* evictTailIfFullAndReturnNode() {
         if(m_nodeMap.size() != m_maxSize) return nullptr;
 
-        Node* tailNode = m_dummyTail->prev;
-        removeNode(tailNode);
-        m_nodeMap.erase(tailNode->key);
-        return tailNode; 
+        Node* nodeToRemove = m_dummyTail->prev;
+        removeNode(nodeToRemove);
+        m_nodeMap.erase(nodeToRemove->key);
+        return nodeToRemove;
     }
+
 public:
     LRUCache(int capacity) {
         assert(capacity != 0);
@@ -67,7 +69,7 @@ public:
             removeNode(it->second);
             insertAtHead(it->second);
         } else {
-            Node* newNode = evictIfFullOrReturnTail();
+            Node* newNode = evictTailIfFullAndReturnNode();
             if(!newNode) newNode = new Node();
             newNode->key = key;
             newNode->val = value;
