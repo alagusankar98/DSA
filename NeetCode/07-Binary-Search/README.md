@@ -236,6 +236,32 @@ The hardest and most common FAANG variation (e.g., Koko Eating Bananas). You are
 
 * **The Core Pattern:** Binary Search on the **Partition** (not on a value). Run the search on the *smaller* array only, and let the larger array's cut be mathematically forced by it.
 
+#### The Whole Algorithm as Six Questions (rewritten on the Dec 2026 re-solve)
+The sections below explain each piece in depth. This is the path through them, in the order the code runs, on one example: `A = [8, 10, 12, 14]`, `B = [1, 2, 3, 4, 5, 6, 7, 9, 11, 13]` (merged: `1 … 14`, median `7.5`).
+
+1. **What are we building?** A **left half that holds the smallest `combinedHalf` numbers** of the merged array. The right half then holds the biggest ones, and the median sits at the wall between them. Only *which* numbers are in each half matters, not their order inside it, so nothing is ever merged or sorted.
+2. **Why `combinedHalf = (n1 + n2 + 1) / 2`?** For an even total it's exactly half (the `+1` is truncated away); for an odd total the left half takes the extra element. That way the odd-case median is always *the biggest number on the left*, with no case split (details: *The `+1`* below). Here: `(4 + 10 + 1) / 2 = 7`.
+3. **What gets binary searched, and why `rightA = n1`?** One number: `sectionA`, **how many** of A's elements go to the left half. It's a count, not an index, so it runs from `0` (A gives nothing) to `n1` (A gives everything): `n1 + 1` possible cuts, hence the range `[0, n1]` and `rightA = n1`. B's count is then forced: `sectionB = combinedHalf - sectionA`. Searching the smaller array keeps `sectionB` between `0` and `n2`.
+4. **Where are the min and max?** At the walls. Each array is sorted, so the biggest of A's left part is its **last element before the wall**, `nums1[sectionA - 1]`, and the smallest of A's right part is its **first element after the wall**, `nums1[sectionA]`. Same for B. A count of `0` means no left part (use `-∞`); a count equal to the size means no right part (use `+∞`). The guard is `sectionA > 0`, **not `> 1`**: a count of 1 is one real element, `nums1[0]` (writing `> 1` failed 43% of random cases on the re-solve).
+   ```
+   sectionA = 2:   A:  8  10 | 12  14          B:  1  2  3  4  5 | 6  7  9  11  13
+                          ↑    ↑                               ↑   ↑
+                   maxLeftA=10  minRightA=12             maxLeftB=5  minRightB=6
+   ```
+5. **How do we verify the left half really holds the smallest numbers?** Every left number must be ≤ every right number. Of the four pairs, sorting already settles two (A-left ≤ A-right, B-left ≤ B-right); only the **two cross pairs** need checking: `maxLeftA <= minRightB` and `maxLeftB <= minRightA`. Both must allow **equality** (`<=`): with `[1]` + `[1]`, the only valid cut has a `1` on each side of the wall, and `<` would reject it. Here: `10 <= 6` fails.
+6. **How does the cut move?** The failed check names the array that gave too much. The left half's size is fixed, so giving fewer from A automatically takes more from B (the seesaw).
+
+   | Failed check | Meaning | Move |
+   | ---- | ---- | ---- |
+   | `maxLeftA > minRightB` | A put a number on the left that's bigger than one B kept on the right | A gives fewer: `rightA = sectionA - 1` |
+   | `maxLeftB > minRightA` | B put a number on the left that's bigger than one A kept on the right | A gives more: `leftA = sectionA + 1` |
+
+   **Both checks can never fail together:** that would chain to `maxLeftA > minRightB ≥ maxLeftB > minRightA ≥ maxLeftA`, a number bigger than itself. So the move condition can be written `>` or `>=` (measured: identical), but the validity check must stay `<=`.
+
+   Here: `10 > 6`, so A gives fewer → range `[0, 1]` → `sectionA = 0`, `sectionB = 7`: A gives nothing (`maxLeftA = -∞`, `minRightA = 8`), B gives `1 … 7` (`maxLeftB = 7`, `minRightB = 9`). Checks: `-∞ <= 9` ✓, `7 <= 8` ✓, valid. Even total, so `(max(-∞, 7) + min(8, 9)) / 2.0 = 7.5`.
+
+   The other direction, on `A = [1, 2]`, `B = [3, 4, 5]` (`combinedHalf = 3`): `sectionA = 1` puts `4` from B on the left while A keeps `2` on the right, so `4 <= 2` fails and A gives more → `sectionA = 2`: `2 <= 4` ✓, `3 <= +∞` ✓, odd total, median `max(2, 3) = 3`.
+
 #### The Mental Model (build this before touching code)
 Imagine both arrays merged and sorted into one line, then a wall dropped down the exact middle:
 * **The Left Bag** = everything left of the wall. **The Right Bag** = everything right of it.
@@ -269,7 +295,7 @@ int minRightB = (sectionB < n2) ? nums2[sectionB]     : std::numeric_limits<int>
 ```
 
 #### The Tripwire + Pointer Updates
-Only **one** cross-boundary rule needs checking (the in-array order is free from sorting):
+Only the **two** cross-array pairs need checking (the in-array order is free from sorting):
 ```cpp
 if (maxLeftA <= minRightB && maxLeftB <= minRightA) {
     // PERFECT CUT. Left Bag is valid → compute median and return.
@@ -288,6 +314,7 @@ Why the median needs *only* these four values: every other element in the Left B
 
 * **The "Gotcha":**
     * **Search bounds are `[0, n1]`, NOT `[0, n1 - 1]`.** The cut is a *count*, and A can legally contribute **all** `n1` of its elements to the Left Bag. Initialize `int rightA = n1;` (not `n1 - 1`). Capping at `n1 - 1` blocks the "A gives everything" scenario, which forces `sectionB` to demand more elements than B physically has, and the math collapses. *(This was the final one-line bug — everything else was correct.)*
+    * **The left guards are `> 0`, not `> 1` (re-solve, Dec 2026).** A section is a count, so the left side is empty only at 0. With `> 1`, a count of 1 (one real element) was read as `-∞`: `[1]` + `[2, 3]` returned `INT_MIN`, and 43% of random cases were wrong.
     * **The Cut ≠ Element index.** Left boundary is `section - 1`, right boundary is `section`. Assuming the left half "includes `sectionA` itself" (using `nums[sectionA]` for the left max and `nums[sectionA + 1]` for the right min) misaligns the entire partition and leaves a gap.
     * **The Copy-Paste Index Bug:** When writing the four boundaries, it is fatally easy to write `minRightSectionB = nums1[...]` instead of `nums2[...]`. If B is the larger array, that reads out of bounds instantly. Every A-boundary indexes `nums1`; every B-boundary indexes `nums2`.
     * **Always search the smaller array:** Start with `if (nums1.size() > nums2.size()) return findMedianSortedArrays(nums2, nums1);`. This guarantees `sectionB = totalHalf - sectionA` never goes negative and pins the complexity to `O(log(min(m, n)))`.
