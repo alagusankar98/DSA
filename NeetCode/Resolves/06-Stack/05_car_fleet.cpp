@@ -1,22 +1,26 @@
 int carFleet(int target, const std::vector<int>& position, const std::vector<int>& speed) {
     const int n = static_cast<int>(position.size());
-    using PositionTimeRemainingPair = std::pair<int, double>;
-    std::vector<PositionTimeRemainingPair> timeRemainingVector;
+    using PositionTimeRemaining = std::pair<int, double>;
+    std::vector<PositionTimeRemaining> timeRemainingVector;
     timeRemainingVector.reserve(n);
+
     for(int i = 0; i < n; i++) {
-        double remainingTimeToTarget = (static_cast<double>(target - position[i]) / speed[i]);
-        timeRemainingVector.emplace_back(position[i], remainingTimeToTarget);
+        double timeToTarget = static_cast<double>(target - position[i]) / speed[i];
+        timeRemainingVector.emplace_back(position[i], timeToTarget);
     }
 
-    std::sort(timeRemainingVector.begin(), timeRemainingVector.end(), std::greater<PositionTimeRemainingPair>());
+    std::sort(timeRemainingVector.begin(), timeRemainingVector.end(), std::greater<PositionTimeRemaining>());
     
     int fleetCount = 0;
-    double frontCarRemTime = 0; //std::numeric_limits<double>::lowest();
+    double carAheadTimeRemaining = 0;
+
     for(int i = 0; i < n; i++) {
-        const double currentRemainingTime = timeRemainingVector[i].second;
-        if(currentRemainingTime > frontCarRemTime) {
+        // If I'm slower than car ahead of me
+        // I form a fleet
+        const double currentTimeRemaining = timeRemainingVector[i].second;
+        if(currentTimeRemaining > carAheadTimeRemaining) {
             fleetCount++;
-            frontCarRemTime = currentRemainingTime;
+            carAheadTimeRemaining = currentTimeRemaining;
         }
     }
     return fleetCount;

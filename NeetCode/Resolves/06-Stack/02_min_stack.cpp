@@ -11,7 +11,7 @@ public:
     }
     
     void push(int value) {
-        int minVal = m_minStack.empty() ? value : std::min(m_minStack.back().min, value);
+        int minVal = m_minStack.empty() ? value : std::min(value, m_minStack.back().min);
         m_minStack.emplace_back(minVal, value);
     }
     

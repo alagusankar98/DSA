@@ -1,13 +1,16 @@
-int evalRPN(const std::vector<string>& tokens) {
+int evalRPN(const std::vector<std::string>& tokens) {
     const int N = static_cast<int>(tokens.size());
+    // (n-1) operands for reducing 'n' numbers to 1
+    // 2*n - 1 total chars in N
+    // n = (N + 1) / 2
     std::vector<int> numberStack;
     numberStack.reserve((N + 1) >> 1);
 
     for(const auto& token : tokens) {
         if(token.size() == 1 && !std::isdigit(static_cast<unsigned char>(token[0]))) {
             assert(numberStack.size() > 1);
-            const int rhs = numberStack.back(); numberStack.pop_back();
-            const int lhs = numberStack.back(); numberStack.pop_back();
+            auto rhs = numberStack.back(); numberStack.pop_back();
+            auto lhs = numberStack.back(); numberStack.pop_back();
 
             switch(token[0]) {
                 case '+':
@@ -24,20 +27,17 @@ int evalRPN(const std::vector<string>& tokens) {
                     numberStack.push_back(lhs / rhs);
                     break;
                 default:
-                    throw std::runtime_error("Unexpected token");
+                    throw std::runtime_error("Unexpected character");
                     break;
             }
         } else {
-            int number = 0;
             const char* current = token.c_str();
             const char* end = current + token.size();
-
+            int number = 0;
             const auto [ptr, ec] = std::from_chars(current, end, number);
-            assert(ec == std::errc{} && ptr == end);
-            numberStack.push_back(number);
+            if(ptr == end && ec == std::errc{}) numberStack.push_back(number);
         }
     }
-
     assert(numberStack.size() == 1);
     return numberStack.back();
 }

@@ -1,26 +1,32 @@
 int minEatingSpeed(const std::vector<int>& piles, int h) {
-    const int n = static_cast<int>(piles.size());
-    int left = 1;
-    int right = 0;
-    for(const int num : piles) {
-        right = std::max(num, right);
+    int maxElement = 0;
+    for(const int pile : piles) {
+        maxElement = std::max(maxElement, pile);
     }
+
+    int left = 1;
+    int right = maxElement;
 
     while(left <= right) {
-        const int mid = left + (right - left) / 2;
-
+        const int currentSpeed = left + (right - left) / 2;
         int64_t totalHours = 0;
-        for(const int num : piles) {
-            totalHours += ((num + mid - 1) / mid);
+        for(const int pile : piles) {
+            totalHours += ((pile + currentSpeed - 1) / currentSpeed);
         }
 
-        if(totalHours <= h) {
-            // Koko eating fast enough (Slow down)
-            right = mid - 1;
+        if(totalHours > h) {
+            // Koko eats too slow
+            left = currentSpeed + 1;
         } else {
-            left = mid + 1;
+            // Koko eats too fast
+            right = currentSpeed - 1;
         }
     }
-    // Last value that made (totalHours <= h) true
+
+    // [1, 2, 3, 5], Target = 4
+    // Variant: (total > 4)
+    // [F, F, F, T]
+
+    // Last speed where Koko eats faster
     return left;
 }

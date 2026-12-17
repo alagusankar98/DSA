@@ -7,9 +7,9 @@ int balancedHelper(TreeNode* root) {
             return 1 + std::max(leftDepth, rightDepth);
         }
     }
+
     return -1;
 }
 bool isBalanced(TreeNode* root) {
-    if(balancedHelper(root) == -1) return false;
-    return true;
+    return balancedHelper(root) != -1;
 }
