@@ -1,41 +1,45 @@
-bool searchMatrix(const std::vector<std::vector<int>>& matrix, int target) {
+bool searchMatrix(const std::vector<vector<int>>& matrix, int target) {
     if(matrix.empty() || matrix[0].empty()) return false;
     const int rows = static_cast<int>(matrix.size());
     const int columns = static_cast<int>(matrix[0].size());
 
-    int matchRow = -1;
-    int left = 0;
-    int right = rows - 1;
+    int matchRowIdx = -1;
+    int top = 0;
+    int bottom = rows - 1;
+    const int firstColumnIdx = 0;
+    const int lastColumnIdx = columns - 1;
+    while(top <= bottom) {
+        const int matchRow = top + (bottom - top) / 2;
 
-    while(left <= right) {
-        const int matchRowIdx = left + (right - left) / 2;
-
-        if(matrix[matchRowIdx][0] <= target && target <= matrix[matchRowIdx][columns - 1]) {
-            matchRow = matchRowIdx;
+        if(matrix[matchRow][firstColumnIdx] <= target && matrix[matchRow][lastColumnIdx] >= target) {
+            // Target exists in this row
+            matchRowIdx = matchRow;
             break;
-        } else if(matrix[matchRowIdx][0] < target) {
-            // Move down
-            left = matchRowIdx + 1;
+        } else if (matrix[matchRow][firstColumnIdx] > target) {
+            // First element greater than target
+            // target lies somewhere at top
+            bottom = matchRow - 1;
         } else {
-            // Move down
-            right = matchRowIdx - 1;
+            top = matchRow + 1;
         }
     }
 
-    if(matchRow == -1) return false;
+    if(matchRowIdx == -1) return false; // No matching row found
 
-    left = 0;
-    right = columns - 1;
+    int left = 0;
+    int right = columns - 1;
     while(left <= right) {
         const int matchColIdx = left + (right - left) / 2;
 
-        if(matrix[matchRow][matchColIdx] == target) {
+        if(matrix[matchRowIdx][matchColIdx] == target) {
             return true;
-        } else if(matrix[matchRow][matchColIdx] < target) {
-            left = matchColIdx + 1;
-        } else {
+        } else if (matrix[matchRowIdx][matchColIdx] > target) {
+            // Move search space to left
             right = matchColIdx - 1;
+        } else {
+            left = matchColIdx + 1;
         }
     }
+
     return false;
 }
