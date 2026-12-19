@@ -9,27 +9,21 @@ double findMedianSortedArrays(const std::vector<int>& nums1, const std::vector<i
     while(leftA <= rightA) {
         const int sectionA = leftA + (rightA - leftA) / 2;
         const int sectionB = combinedHalf - sectionA;
+        const int leftMaxToSectionA = (sectionA > 0) ? nums1[sectionA - 1] : std::numeric_limits<int>::min();
+        const int rightMinToSectionA = (sectionA < n1) ? nums1[sectionA] : std::numeric_limits<int>::max();
+        const int leftMaxToSectionB = (sectionB > 0) ? nums2[sectionB - 1] : std::numeric_limits<int>::min();
+        const int rightMinToSectionB = (sectionB < n2) ? nums2[sectionB] : std::numeric_limits<int>::max();
 
-        const int maxLeftToSectionA = (sectionA > 0) ? nums1[sectionA - 1] : std::numeric_limits<int>::min();
-        const int minRightToSectionA = (sectionA < n1) ? nums1[sectionA] : std::numeric_limits<int>::max();
-        const int maxLeftToSectionB = (sectionB > 0) ? nums2[sectionB - 1] : std::numeric_limits<int>::min();
-        const int minRightToSectionB = (sectionB < n2) ? nums2[sectionB] : std::numeric_limits<int>::max();
-
-        if(maxLeftToSectionA <= minRightToSectionB && maxLeftToSectionB <= minRightToSectionA) {
-            // Left half of both arrays smaller than right half of both arrays
-            // Valid cuts
-
-            // If (n1 + n2) is odd
+        if(leftMaxToSectionA <= rightMinToSectionB && leftMaxToSectionB <= rightMinToSectionA) {
+            // Combined left half is sorted
             if((n1 + n2) & 1) {
-                // Left has one more element because of how combinedHalf was setup
-                return static_cast<double>(std::max(maxLeftToSectionA, maxLeftToSectionB)); // We need last element in combined left half
+                // Odd case
+                return static_cast<double>(std::max(leftMaxToSectionA, leftMaxToSectionB));
             } else {
-                // Even count
-                // Last element from left half and first element from right half
-                return static_cast<double>(std::max(maxLeftToSectionA, maxLeftToSectionB) + std::min(minRightToSectionA, minRightToSectionB)) / 2;
+                return (static_cast<double>(std::max(leftMaxToSectionA, leftMaxToSectionB)) + std::min(rightMinToSectionB, rightMinToSectionA)) / 2;
             }
-        } else if(maxLeftToSectionA >= minRightToSectionB) {
-            // Left has one more element in combined half
+        } else if (leftMaxToSectionA > rightMinToSectionB) {
+            // Left half has more elements. Give up
             rightA = sectionA - 1;
         } else {
             leftA = sectionA + 1;

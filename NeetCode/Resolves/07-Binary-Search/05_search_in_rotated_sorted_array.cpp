@@ -9,22 +9,20 @@ int search(const std::vector<int>& nums, int target) {
         if(nums[mid] == target) {
             return mid;
         } else if (nums[left] <= nums[mid]) {
-            // Left half is perfectly sorted
+            // Left half is sorted
 
             // Check if target is in left half
-            if(nums[left] <= target && nums[mid] > target) {
-                // Keep search to left half
+            if(nums[left] <= target && target <= nums[mid]) {
+                // Target is in left half
                 right = mid - 1;
             } else {
-                // Target does not exist in left half, move to right
                 left = mid + 1;
             }
         } else {
-            // Right half is perfectly sorted
+            // Right half is sorted
 
             // Check if target is in right half
-            if(nums[mid] < target && nums[right] >= target) {
-                // Keep search to right half
+            if(nums[mid] <= target && target <= nums[right]) {
                 left = mid + 1;
             } else {
                 right = mid - 1;

@@ -4,34 +4,33 @@ std::string minWindow(std::string_view s, std::string_view t) {
     if(n1 > n2) return "";
 
     std::array<int, 256> diffCount{};
-    for(const unsigned char c : t) {
+    for(const char c : t) {
         diffCount[c]++;
     }
 
-    int totalMatchesRequired = n1;
-    int left = 0;
-    int minIdx = -1;
+    int totalMatchesNeeded = n1;
     int minLength = std::numeric_limits<int>::max();
-    
-    for(int right = 0; right < n2; right++) {
-        const int rightIdx = static_cast<unsigned char>(s[right]);
-        if(diffCount[rightIdx]-- > 0) totalMatchesRequired--;
+    int minIdx = -1;
 
-        while(totalMatchesRequired == 0) {
-            const int currentWidth = (right - left + 1);
-            if(minLength > currentWidth) {
-                minLength = currentWidth;
+    for(int left = 0, right = 0; right < n2; right++) {
+        const int rightIdx = static_cast<unsigned char>(s[right]);
+        if(diffCount[rightIdx]-- > 0) totalMatchesNeeded--;
+
+        while(totalMatchesNeeded == 0) {
+            const int leftIdx = static_cast<unsigned char>(s[left]);
+            const int windowLength = (right - left + 1);
+
+            if(minLength > windowLength) {
+                minLength = windowLength;
                 minIdx = left;
             }
-            
-            const int leftIdx = static_cast<unsigned char>(s[left]);
+
             if(diffCount[leftIdx]++ == 0) {
-                totalMatchesRequired++;
+                totalMatchesNeeded++;
             }
             left++;
         }
     }
 
     return (minIdx == -1) ? "" : std::string(s.data() + minIdx, minLength);
-    // return (minIdx == -1) ? "" : std::string(minIdx, minLength);
 }

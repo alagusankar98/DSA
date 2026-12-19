@@ -21,16 +21,13 @@ public:
             while(left <= right) {
                 const int mid = left + (right - left) / 2;
 
-                if(searchVector[mid].first > timestamp) {
+                if (searchVector[mid].first > timestamp) {
                     right = mid - 1;
                 } else {
                     left = mid + 1;
                 }
             }
-
-            // First value to match or first value greater than timestamp (!(current > timestamp))
             return (right >= 0) ? searchVector[right].second : "";
-            // return (left < n) ? searchVector[left].second : "";
         }
         return "";
     }
