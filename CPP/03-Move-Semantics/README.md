@@ -85,6 +85,43 @@ what was corrected.)*
 
 ## 3. Experiments & Lessons
 
+*(One `### [N] Name` block per `.cpp` file or drill: what I tested, my prediction, what actually happened, why, and the lesson.)*
+
+### [1] Anchor: copies nobody needed, and an owner that can't be handed over (`01_anchor_demo.cpp`, the assistant's demo)
+
+**What it tests.** The topic's running problem: a log collector that keeps chunks in a `std::vector`. Act 1 pushes
+eight 1 MiB `Buffer`s (my Rule-of-3 class from RAII `[7]`: deep copy, no moves) into a vector with no `reserve`, and
+counts deep copies. Act 2 adds `LogFile`, whose copy is deleted (two owners would close one file twice), then returns
+one from a factory by name and pushes one into a vector.
+
+| Q | My prediction | Actual | Verdict |
+| - | ------------- | ------ | ------- |
+| 1. deep copies for 8 pushes | 8: `push_back` takes a reference, then copies the temporary into the vector | **15** copies, 15 MiB copied to store 8 MiB | **half**: those 8 are right, the 7 from growth were missed |
+| 2. what happens to the source, and what instead? | it's a temporary, discarded right after; move it with `std::move`. But `Buffer` has no move constructor: would that even work? | the source is always destroyed right after. `push_back(std::move(Buffer(…)))` compiles and **still copies: 15** | **right** on the waste; the doubt was the right one |
+| 3. why does Act 2 need a copy? | it doesn't, a move would do; but the copies are deleted, so it doesn't compile. Does the compiler generate a move? | no move is generated; both lines fail with `use of deleted function LogFile(const LogFile&)` | **right**; the open question is answered below |
+
+**Why:**
+* **Q1, the 7 missing copies.** A vector's elements sit in one block. When it's full, it allocates a bigger one,
+  copies every old element across, then destroys the old ones. Capacity went 1 → 2 → 4 → 8, so growth copied
+  1 + 2 + 4 = 7. I knew it doubles; I had assumed the old elements get *moved* across. A vector can do that (on one
+  condition, for the next experiment), but `Buffer` has only a copy. With `reserve(8)` the count is exactly my 8 (measured). `reserve` removes only the growth copies; the
+  copy of each temporary stays.
+* **Q2, `std::move` on a class with no move.** `std::move` moves nothing. It only marks the object as "may be moved
+  from"; a constructor has to do the work. `Buffer` has none that takes `Buffer&&`, but its copy constructor takes
+  `const Buffer&`, which also accepts a temporary. So the call falls back to the copy, with no error and no warning.
+  (Writing `std::move` there was redundant anyway: `Buffer(…)` is already a temporary.)
+* **Q3, does the compiler generate a move?** Not here, for either class. Declaring a copy constructor, a copy
+  assignment (even as `= delete`) or a destructor turns the automatic moves off. The fallback is then the copy:
+  `Buffer` has one, so it copies silently; `LogFile`'s is deleted, so it's a compile error.
+* **Q3, `return log;`.** With a move constructor present, `return log;` made **0** moves and `return std::move(log);`
+  made **1** (measured on a small move-only class). NRVO (named return value optimization) builds the local directly in
+  the caller's variable, so nothing is handed over; `std::move` there turns it off. NRVO is optional, though, so a
+  usable move or copy constructor must exist even when it's never called. That's why `return log;` fails today.
+
+**The lesson.** In every one of the 15 copies the source died a moment later. A `Buffer` is a pointer and a size, so
+the new object could take the pointer and leave the old one empty: 16 bytes instead of 1 MiB. `LogFile` needs the same
+handover for correctness, not speed. And `std::move` alone buys neither: the class has to say *how* to hand over.
+
 ---
 
 ## 4. Capstone
