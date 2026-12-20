@@ -122,6 +122,43 @@ one from a factory by name and pushes one into a vector.
 the new object could take the pointer and leave the old one empty: 16 bytes instead of 1 MiB. `LogFile` needs the same
 handover for correctness, not speed. And `std::move` alone buys neither: the class has to say *how* to hand over.
 
+### [2] Moving the chunks, and why the vector still copied (`02_buffer_moves.cpp`)
+
+**The pain.** `[1]`'s 15 deep copies, each from a chunk that died right after. I gave `Buffer` a move constructor and a
+move assignment operator: take the pointer and the size, then reset the source to `nullptr` and 0.
+
+| Q | My prediction | Actual | Verdict |
+| - | ------------- | ------ | ------- |
+| 1. copies with my first version | 0: there's a move constructor now, so growth moves | **7** (growth: 1 + 2 + 4); the 8 fresh chunks were moved in | **wrong** |
+| 2. what happens to the old array in `c = std::move(b)` | `delete[]` it before taking the new one; check for self-assignment first, or the array I'm about to take is gone | 0 copies, no leak | **right** |
+
+**Why the vector copied (worked out with three hints).** `push_back` promises that if growth fails, the vector is left
+exactly as it was. Say it's growing from 4 to 8, A and B are done, and constructing C throws:
+
+| | Old block at the throw | Can it keep the promise? |
+| - | ---------------------- | ------------------------ |
+| growth by copy | A B C D, all intact | yes: throw away the new block |
+| growth by move | A and B already emptied | no: some chunks are in the old block, some in the new |
+
+Moving them back is no way out, since that move could throw too. So the vector moves only if the move constructor
+promises never to throw: `noexcept`. With it, the copies went from 7 to **0**. The check happens at compile time, on the
+**declaration**: the vector can't see that the body only assigns two members.
+
+**Details (measured):**
+* The *constructor's* `noexcept` is what growth looks at. On the assignment alone, still 7 copies. Mark both anyway.
+* A move-only type has no copy to fall back to, so the vector moves it even without `noexcept`, and gives up the promise.
+* `noexcept` is a promise, not a guard: a move that throws anyway ends the program (`std::terminate`).
+
+**Three corrections from before I wrote it:**
+* `other` has a name, so inside the function it's an lvalue: `a = other.a` **copies** an RAII member. Use
+  `a(std::move(other.a))` in the initializer list. RAII members reset their own source; I reset only the raw ones.
+* Leaving `size_` at its old value isn't harmless: the size says 3 and the pointer is null, so `print()` crashed
+  (measured). Members of a moved-from object must still agree with each other.
+* Forgetting the `nullptr` gives two owners: a use-after-free, which may look fine without ASan, then a double free.
+
+**The lesson.** A move constructor without `noexcept` compiles, runs, and quietly loses its main benefit: the vector goes
+back to copying, with no warning. Only counting the copies showed it.
+
 ---
 
 ## 4. Capstone

@@ -21,8 +21,14 @@
 //   Q2. In c, the existing chunk already owns an array. What happens to it in your version, and at which line?
 //
 // PREDICTION:
-//
-// ACTUAL:
+//  Q1. Collector does not make any deep copies since I have a move constructor now. On rellocation, vector moves now.
+//  Q2. When move assignment operator is used, I need to do two things: First check if it is the same object and return if it is.
+//  Then delete existing raw pointers in LHS object before I steal from RHS. In case where RHS and LHS are same, if I deleted first
+//  before checking if they are same, I've now lost the resource forever.
+// ACTUAL: (filled in by the assistant from my runs)
+//  Q1. Wrong: 7 copies with the first version (pushes 2, 3, 5: 1 + 2 + 4). The fresh chunks were moved in, but growth still
+//  copied, because my move constructor wasn't noexcept. With noexcept on it: 0.
+//  Q2. Right: delete[] frees the old array before I take the new one, and the self-check protects a = std::move(a).
 //
 // Build: g++ -std=c++20 -Wall -Wextra -g -fsanitize=address,undefined 02_buffer_moves.cpp && ./a.out
 
@@ -56,6 +62,27 @@ public:
     ~Buffer() { delete[] head_; }
 
     // YOUR CODE HERE
+    Buffer(Buffer&& other) noexcept {
+        size_ = other.size_;
+        head_ = other.head_;
+
+        other.size_ = 0;
+        other.head_ = nullptr;
+    }
+
+    Buffer& operator=(Buffer&& other) noexcept {
+        if(&other == this) return *this;
+        delete[] this->head_;
+        
+        size_ = other.size_;
+        head_ = other.head_;
+
+        other.size_ = 0;
+        other.head_ = nullptr;
+        return *this;
+    }
+
+
 
     std::size_t size() const { return size_; }
     char& operator[](std::size_t i) { return head_[i]; }
