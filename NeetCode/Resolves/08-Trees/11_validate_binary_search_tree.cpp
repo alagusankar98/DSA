@@ -1,8 +1,11 @@
-bool bstHelper(TreeNode* root, double minVal, double maxVal) {
+bool bstHelper(TreeNode* root, TreeNode* minNode, TreeNode* maxNode) {
     if(!root) return true;
 
-    return (root->val > minVal && root->val < maxVal) && bstHelper(root->left, minVal, root->val) && bstHelper(root->right, root->val, maxVal);
+    if(minNode && root->val <= minNode->val) return false;
+    if(maxNode && root->val >= maxNode->val) return false;
+
+    return bstHelper(root->left, minNode, root) && bstHelper(root->right, root, maxNode);
 }
 bool isValidBST(TreeNode* root) {
-    return bstHelper(root, std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max());
+    return bstHelper(root, nullptr, nullptr);
 }

@@ -5,20 +5,19 @@ int findMin(const std::vector<int>& nums) {
 
     while(left <= right) {
         if(nums[left] <= nums[right]) {
-            // [left ... right] is sorted in ascending order
-            // left is the index for minimum element
+            // [left .... right] is sorted
             return nums[left];
         }
 
         const int mid = left + (right - left) / 2;
 
-        if(nums[left] <= nums[mid]) {
-            // Left half is already sorted
-            left = mid + 1;
-        } else {
+        if(nums[mid] <= nums[right]) {
+            // Right half is sorted
             right = mid;
+        } else {
+            // Left half is sorted
+            left = mid + 1;
         }
     }
-
     return -1;
 }

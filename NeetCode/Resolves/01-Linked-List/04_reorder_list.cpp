@@ -2,41 +2,35 @@ void reorderList(ListNode* head) {
     ListNode dummyNode;
     dummyNode.next = head;
 
-    ListNode* firstHalfHead = head;
-
-    // Starting at dummyNode makes sure 'slow' points to node before second half after done
     ListNode* slow = &dummyNode;
-    ListNode* fast = &dummyNode;
+    ListNode* fast = slow;
 
     while(fast && fast->next) {
         slow = slow->next;
         fast = fast->next->next;
     }
 
-    // slow points to node before second half head
     ListNode* secondHalfHead = slow->next;
-    slow->next = nullptr; // Detach first half
-
-    // Reverse second half
-    ListNode* secondHalfRevHead = nullptr;
+    slow->next = nullptr; // Cut off first half
+    ListNode* revHead = nullptr;
     while(secondHalfHead) {
-        ListNode* nextNode = secondHalfHead->next;
-        secondHalfHead->next = secondHalfRevHead;
-        secondHalfRevHead = secondHalfHead;
-        secondHalfHead = nextNode;
+        ListNode* next = secondHalfHead->next;
+        secondHalfHead->next = revHead;
+        revHead = secondHalfHead;
+        secondHalfHead = next;
     }
 
-    // Merge first half and reversed second half
-    while(firstHalfHead && secondHalfRevHead) {
-        ListNode* firstNext = firstHalfHead->next;
-        ListNode* secondNext = secondHalfRevHead->next;
+    ListNode* current = head;
+    while(current && revHead) {
+        ListNode* firstHalfNextNode = current->next;
+        ListNode* secondHalfNextNode = revHead->next;
 
-        firstHalfHead->next = secondHalfRevHead;
-        secondHalfRevHead->next = firstNext;
+        current->next = revHead;
+        revHead->next = firstHalfNextNode;
 
-        firstHalfHead = firstNext;
-        secondHalfRevHead = secondNext;
+        current = firstHalfNextNode;
+        revHead = secondHalfNextNode;
     }
 
-    // return dummyNode.next;
+    // if(current) current->next = revHead;
 }

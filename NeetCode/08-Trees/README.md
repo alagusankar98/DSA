@@ -634,6 +634,8 @@ TreeNode* invertTree(TreeNode* root) {
 
 * **When to reach for it:** when there's **no wider type to step up to** (the values are already `int64_t`), or when the values aren't integers at all (any type that supports `<` works, because no sentinel is ever invented). In an interview, lead with the `long long` version, which reads more simply, and mention this one as the answer to "what if the values were 64-bit?". It shows you understand *why* the sentinel worked, not just that it did.
 
+* **Re-solve (Dec 2026): this is now the version to lead with, ahead of `long long`.** The re-solve fell into the parent-only trap again, then swapped the two starting limits, then failed on a node holding `INT_MAX`. With nodes as limits the last two can't happen: both limits start as `nullptr`, so there's nothing to swap, and no node can equal "no limit". It also answers "what if the values were 64-bit?" before it's asked. Measured the same as numeric limits (9.0 ms per 5 checks of 200,000 nodes). Give each limit its own early return, so every line says one thing.
+
 #### Variant: In-Order Traversal with a `prev` Pointer (third version)
 
 > Also worked backwards and still felt like magic. There are two separate things to untangle: **(1)** why "sorted in-order" proves the tree is a BST, and **(2)** what `TreeNode*& prev` actually is.

@@ -120,6 +120,20 @@ When tackling Binary Search problems, keep these core variations in mind:
 ### Variation 1: The Exact Match
 The standard template. Search a sorted array for a specific target. `left <= right` with `mid +/- 1` bounds update.
 
+### No Match: Where the Pointers Land
+When the exact-match loop (`left <= right`, `mid ± 1`) ends without finding the target, the pointers have **crossed** and sit side by side (`left == right + 1`), with the target in the gap between them:
+
+* `right` = the last element **smaller** than the target (the **left** neighbour). Range `[-1, n - 1]`: it can only fall off the **low** end, so guard `right >= 0`.
+* `left` = the first element **bigger** than the target (the **right** neighbour). Range `[0, n]`: it can only fall off the **high** end, so guard `left < n`.
+
+| Target in `[10, 20, 30]` | `right` | `left` |
+| --- | --- | --- |
+| `5` (before all) | `-1` (nothing smaller) | `0` → 10 |
+| `25` (in between) | `1` → 20 | `2` → 30 |
+| `35` (past all) | `2` → 30 | `3 = n` (nothing bigger) |
+
+**The names read backwards after the loop:** want the left neighbour ("largest value ≤ target")? Return `right`. Want the right neighbour ("smallest value ≥ target", the insert position)? Return `left`. To choose, test the **in-between** row: the two end cases alone can hide a wrong pointer behind a guard. Used in `[6]`.
+
 ### Variation 2: Finding Boundaries (First / Last Occurrence)
 Instead of returning immediately when `nums[mid] == target`, you record the index and *keep searching* in the left half (to find the first occurrence) or the right half (to find the last occurrence).
 
@@ -187,6 +201,30 @@ The hardest and most common FAANG variation (e.g., Koko Eating Bananas). You are
 * **Addressing The Core Doubts:**
     * **Direction & Duplicates:** Standard FAANG problems implicitly assume an *ascending* array that was rotated *clockwise*. (Anti-clockwise rotation by $K$ is mathematically identical to clockwise rotation by $N-K$, so the algorithm is the exact same). Standard versions also assume *unique* elements. If there are duplicates (e.g., `[3, 1, 3, 3]`), you can't tell which half is sorted, and the $O(\log N)$ guarantee collapses into $O(N)$.
     * **The "Sorted Segment" Rule (`nums[left] < nums[right]`):** Why is `left` automatically the minimum if this is true? Because a rotated array only has exactly *one* drop-off point. If `nums[left] < nums[right]`, it proves the drop-off point is *not* inside this segment. The segment is perfectly increasing, meaning the leftmost element is mathematically guaranteed to be the smallest.
+    * **The Two Ramps (the picture behind both moves):** A rotated array is a high ramp followed by a low ramp, and every value on the high one is bigger than every value on the low one. While the window isn't sorted, `nums[right]` is always on the low ramp, and the minimum is the low ramp's **first** cell.
+
+      ```
+      [3, 4, 5, 6, 7, 1, 2]
+
+                   7
+                6
+             5
+          4
+       3
+                         2
+                      1
+       |--- high ---| |low|
+      ```
+
+      So comparing `nums[mid]` with `nums[right]` asks one question: **which ramp is `mid` on?**
+
+      | Comparison | `mid` is on | The minimum is | Move |
+      | --- | --- | --- | --- |
+      | `nums[mid] > nums[right]` | the high ramp | ahead of `mid`, never `mid` itself | `left = mid + 1` |
+      | `nums[mid] <= nums[right]` | the low ramp | behind `mid`, **or `mid` itself** | `right = mid` |
+
+      * **Why the whole left half goes, not just `mid`:** left of a high-ramp cell there is only more high ramp, all of it bigger than `nums[right]`.
+      * **Why `mid` stays in the other case:** on the low ramp, the cells *after* `mid` are ruled out because `mid` is smaller than them, but nothing has ruled out `mid`: `[5, 1, 3]` with `right = mid - 1` throws away the 1 and returns 5.
     * **Asymmetric Bounds (`right = mid` vs `left = mid + 1`):** 
         * When `nums[mid] > nums[right]`, you *know* the pivot is to the right. But could `mid` itself be the minimum? **No**, because it is strictly greater than `nums[right]`. Since `mid` is impossible, you safely skip it: `left = mid + 1`.
         * When `nums[mid] < nums[right]`, the right half is sorted, so the pivot is to the left. But could `mid` itself be the minimum? **Yes!** If you just dropped into the sorted half, `mid` might be the start of it. Because `mid` is a valid candidate, you *cannot* discard it: `right = mid`.

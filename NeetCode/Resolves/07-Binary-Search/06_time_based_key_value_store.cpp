@@ -11,7 +11,7 @@ public:
         m_keyValueMap[key].emplace_back(timestamp, value);
     }
     
-    std::string get(const std::string& key, int timestamp) {
+    std::string get(const std::string& key, int timestamp) const {
         if(auto it = m_keyValueMap.find(key); it != m_keyValueMap.end()) {
             auto& searchVector = it->second;
             const int n = static_cast<int>(searchVector.size());
@@ -20,8 +20,11 @@ public:
 
             while(left <= right) {
                 const int mid = left + (right - left) / 2;
+                const int currentTimeStamp = searchVector[mid].first;
 
-                if (searchVector[mid].first > timestamp) {
+                if(currentTimeStamp == timestamp) {
+                    return searchVector[mid].second;
+                } else if(currentTimeStamp > timestamp) {
                     right = mid - 1;
                 } else {
                     left = mid + 1;
