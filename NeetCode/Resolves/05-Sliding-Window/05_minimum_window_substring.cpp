@@ -4,29 +4,27 @@ std::string minWindow(std::string_view s, std::string_view t) {
     if(n1 > n2) return "";
 
     std::array<int, 256> diffCount{};
-    for(const char c : t) {
+    for(const unsigned char c : t) {
         diffCount[c]++;
     }
 
-    int totalMatchesNeeded = n1;
-    int minLength = std::numeric_limits<int>::max();
+    int totalMatchesRequired = n1;
     int minIdx = -1;
-
+    int minLength = std::numeric_limits<int>::max();
     for(int left = 0, right = 0; right < n2; right++) {
         const int rightIdx = static_cast<unsigned char>(s[right]);
-        if(diffCount[rightIdx]-- > 0) totalMatchesNeeded--;
+        if(diffCount[rightIdx]-- > 0) totalMatchesRequired--;
 
-        while(totalMatchesNeeded == 0) {
-            const int leftIdx = static_cast<unsigned char>(s[left]);
-            const int windowLength = (right - left + 1);
-
-            if(minLength > windowLength) {
-                minLength = windowLength;
+        while(totalMatchesRequired == 0) {
+            const int width = (right - left + 1);
+            if(minLength > width) {
+                minLength = width;
                 minIdx = left;
             }
 
+            const int leftIdx = static_cast<unsigned char>(s[left]);
             if(diffCount[leftIdx]++ == 0) {
-                totalMatchesNeeded++;
+                totalMatchesRequired++;
             }
             left++;
         }

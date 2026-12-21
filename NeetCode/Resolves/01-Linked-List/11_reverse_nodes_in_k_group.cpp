@@ -1,46 +1,51 @@
 ListNode* reverseNodes(ListNode* head) {
-    ListNode* current = head;
-    ListNode* prevNode = nullptr;
-    while(current) {
-        ListNode* nextNode = current->next;
-        current->next = prevNode;
-        prevNode = current;
-        current = nextNode;
+    ListNode* revHead = nullptr;
+    while(head) {
+        ListNode* next = head->next;
+        head->next = revHead;
+        revHead = head;
+        head = next;
     }
-    return prevNode;
+    return revHead;
+}
+
+ListNode* getKthNode(ListNode* head, int k) {
+    ListNode* current = head;
+
+    for(int i = 0; i < k && current; i++) {
+        current = current->next;
+    }
+
+    return current;
 }
 
 ListNode* reverseKGroup(ListNode* head, int k) {
     ListNode dummyNode;
     dummyNode.next = head;
+    ListNode* prevNodeToCurrentGroup = &dummyNode;
 
-    // Need four nodes
-    // Node before Group - prevNodeToGroup
-    // Head of Group to be reversed - currentGroupHead (next node to prevNodeToGroup)
-    // Reversed Head of Group - currentGroupLastNode (Last node in current Group)
-    // Node after Group - nextGroupNode (next node to currentGroupLastNode)
-
-    ListNode* prevNodeToGroup = &dummyNode;
     while(true) {
-        ListNode* currentGroupHead = prevNodeToGroup->next;
-        ListNode* currentGroupLastNode = prevNodeToGroup;
-        // Traverse 'k' nodes from 'prevNodeToGroup'
-        for(int i = 0; i < k && currentGroupLastNode; i++) {
-            currentGroupLastNode = currentGroupLastNode->next;
-        }
+        // prevNodeToCurrentGroup
+        // headCurrentGroup
+        // lastNodeCurrentGroup
+        // headNextGroup
 
-        if(!currentGroupLastNode) break; // Not enough nodes to reverse
+        ListNode* headCurrentGroup = prevNodeToCurrentGroup->next;
+        ListNode* lastNodeCurrentGroup = getKthNode(prevNodeToCurrentGroup, k);
 
-        // Update links
-        ListNode* nextGroupNode = currentGroupLastNode->next;
-        currentGroupLastNode->next = nullptr; // Unlink current group's last node
+        if(!lastNodeCurrentGroup) break; // Not enough 'k' nodes to reverse
 
-        // currentGroupLastNode is the reversed group head
-        currentGroupLastNode = reverseNodes(currentGroupHead);
-        prevNodeToGroup->next = currentGroupLastNode;
-        currentGroupHead->next = nextGroupNode;
-        prevNodeToGroup = currentGroupHead;
+        ListNode* headNextGroup = lastNodeCurrentGroup->next;
+        lastNodeCurrentGroup->next = nullptr; // Terminate group before reversing
+
+        ListNode* revHeadCurrentGroup = reverseNodes(headCurrentGroup);
+        ListNode* revTailCurrentGroup = headCurrentGroup;
+
+        prevNodeToCurrentGroup->next = revHeadCurrentGroup;
+        revTailCurrentGroup->next = headNextGroup;
+        prevNodeToCurrentGroup = revTailCurrentGroup;
     }
+
 
     return dummyNode.next;
 }
