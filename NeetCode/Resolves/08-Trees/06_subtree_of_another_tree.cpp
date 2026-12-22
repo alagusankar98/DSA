@@ -1,16 +1,34 @@
-bool isSubtreeHelper(TreeNode* p, TreeNode* q) {
-    if (!p && !q) return true; // Both nodes ran out
-    if (!p || !q) return false; // One tree ran out wheras the other didn't
+bool compareTrees(TreeNode* p, TreeNode* q) {
+    if(!p && !q) return true;
+    if(!p || !q) return false;
 
-    return (p->val == q->val) && isSubtreeHelper(p->left, q->left) && isSubtreeHelper(p->right, q->right);
+    return (p->val == q->val) && compareTrees(p->left, q->left) && compareTrees(p->right, q->right);
 }
+
+int maxDepth(TreeNode* root) {
+    if(!root) return 0;
+
+    return 1 + std::max(maxDepth(root->left), maxDepth(root->right));
+}
+
+int subTreeHelper(TreeNode* root, TreeNode* subRoot, const int subTreeHeight, bool& result) {
+    if(!root || result) return 0;
+
+    int currentHeight = 1 + std::max(subTreeHelper(root->left, subRoot, subTreeHeight, result), subTreeHelper(root->right, subRoot, subTreeHeight, result));
+
+    if(currentHeight == subTreeHeight) {
+        if(compareTrees(root, subRoot)) result = true;
+    }
+
+    return currentHeight;
+}
+
 bool isSubtree(TreeNode* root, TreeNode* subRoot) {
-    if(!subRoot) return true; // sub tree ran out after all checks
-
-    if(!root) return false; // Main tree ran our when subtree didn't
-
-    // Check if current node and subroot match. If not proceed to searching across root's left & right
-    return isSubtreeHelper(root, subRoot) || isSubtree(root->left, subRoot) || isSubtree(root->right, subRoot);
+    if(!subRoot) return true;
+    const int subTreeHeight = maxDepth(subRoot);
+    bool result = false;
+    subTreeHelper(root, subRoot, subTreeHeight, result);
+    return result;
 }
 
 // bool isSubtreeHelper(TreeNode* p, TreeNode* q) {

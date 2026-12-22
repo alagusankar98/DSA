@@ -1,20 +1,15 @@
-std::vector<int> twoSum(const std::vector<int>& numbers, int target) {
-    const int n = static_cast<int>(numbers.size());
-    int left = 0;
-    int right = n - 1;
+std::vector<int> twoSum(const std::vector<int>& nums, int target) {
+    const int n = static_cast<int>(nums.size());
+    std::unordered_map<int, int> numIdxMap;
+    numIdxMap.reserve(n);
 
-    while(left < right) {
-        const int sum = numbers[left] + numbers[right];
-
-        if(sum == target) {
-            return {left + 1, right + 1};
-        } else if (sum < target) {
-            while(((left + 1) < right) && (numbers[left] == numbers[left + 1])) left++;
-            left++;
-        } else {
-            while(((left + 1) < right) && (numbers[right] == numbers[right - 1])) right--;
-            right--;
+    for(int i = 0; i < n; i++) {
+        int complement = target - nums[i];
+        if(auto it = numIdxMap.find(complement); it != numIdxMap.end()) {
+            return {it->second, i};
         }
+        numIdxMap[nums[i]] = i;
     }
+
     return {};
 }

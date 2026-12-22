@@ -4,6 +4,7 @@ int diameterHelper(TreeNode* root, int& diameter) {
     int maxLeft = diameterHelper(root->left, diameter);
     int maxRight = diameterHelper(root->right, diameter);
     diameter = std::max(diameter, (maxLeft + maxRight));
+
     return 1 + std::max(maxLeft, maxRight);
 }
 int diameterOfBinaryTree(TreeNode* root) {

@@ -1,16 +1,13 @@
-void print(TreeNode* root) {
-    if(!root) return;
+TreeNode* kthSmallestNode(TreeNode* root, int& k) {
+    if(!root) return nullptr;
 
-    print(root->left);
-    std::cout << root->val << "  ";
-    print(root->right);
+    if(TreeNode* kthNode = kthSmallestNode(root->left, k)) return kthNode;
+
+    if(--k == 0) return root;
+
+    return kthSmallestNode(root->right, k);
 }
-int kthSmallest(TreeNode* root, int& k) {
-    if(!root) return std::numeric_limits<int>::min();
-
-    if(int returnVal = kthSmallest(root->left, k); returnVal != std::numeric_limits<int>::min()) return returnVal;
-    if(--k == 0) return root->val;
-    if(int returnVal = kthSmallest(root->right, k); returnVal != std::numeric_limits<int>::min()) return returnVal;
-
-    return std::numeric_limits<int>::min();
+int kthSmallest(TreeNode* root, int k) {
+    TreeNode* smallestNode = kthSmallestNode(root, k);
+    return smallestNode ? smallestNode->val : -1;
 }

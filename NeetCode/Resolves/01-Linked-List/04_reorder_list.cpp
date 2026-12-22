@@ -1,10 +1,10 @@
 ListNode* reverseNodes(ListNode* head) {
     ListNode* revHead = nullptr;
     while(head) {
-        ListNode* next = head->next;
+        ListNode* nextNode = head->next;
         head->next = revHead;
         revHead = head;
-        head = next;
+        head = nextNode;
     }
     return revHead;
 }
@@ -20,19 +20,20 @@ void reorderList(ListNode* head) {
         fast = fast->next->next;
     }
 
-    ListNode* nextGroupHead = slow->next;
-    slow->next = nullptr;
-    ListNode* currentGroupHead = head;
-    nextGroupHead = reverseNodes(nextGroupHead);
+    ListNode* secondHalfHead = slow->next;
+    slow->next = nullptr; // Cut off first and second half
 
-    while(currentGroupHead && nextGroupHead) {
-        ListNode* currentGroupNext = currentGroupHead->next;
-        ListNode* nextGroupNext = nextGroupHead->next;
+    secondHalfHead = reverseNodes(secondHalfHead); // Reverse second half
+    ListNode* firstHalfHead = head;
 
-        currentGroupHead->next = nextGroupHead;
-        nextGroupHead->next = currentGroupNext;
+    while(firstHalfHead && secondHalfHead) {
+        ListNode* firstHalfNextNode = firstHalfHead->next;
+        ListNode* secondHalfNextNode = secondHalfHead->next;
 
-        currentGroupHead = currentGroupNext;
-        nextGroupHead = nextGroupNext;
+        firstHalfHead->next = secondHalfHead;
+        secondHalfHead->next = firstHalfNextNode;
+
+        firstHalfHead = firstHalfNextNode;
+        secondHalfHead = secondHalfNextNode;
     }
 }
