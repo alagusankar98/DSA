@@ -257,6 +257,55 @@ object's memory too, until the last `weak_ptr` goes (`[4]` D).
   (`it = v.erase(it)`), or use `std::erase_if(v, pred)` (C++20); never erase from a list of saved positions (§4).
 * `-D_GLIBCXX_DEBUG` (libstdc++ debug mode) checks iterator use at run time: it caught a dropped `erase` return value
   that ASan couldn't see and that printed the right output (§4).
+* **A `unique_ptr` is used like a raw pointer:** `up->member` (`operator->`), `*up` (`operator*`), and `if (up)` /
+  `!up` / `up && x` (`explicit operator bool`, true when it owns something). `up.get()->next` is just `up->next`, and
+  `if (up.get() != nullptr)` is just `if (up)`. Call `.get()` only when you need an actual raw, non-owning pointer (a
+  cursor walking the structure). `shared_ptr` has the same three. Learned late, in the Trie re-solve (DSA
+  `NeetCode/09-Tries/README.md` `[1]`).
+* `explicit` means it converts to `bool` only where a condition is expected: `bool ok = up;` is a compile error
+  (*cannot convert ‘std::unique_ptr<int>’ to ‘bool’*); `bool ok{up};` and `static_cast<bool>(up)` compile. The point:
+  an owner can't silently turn into a `bool` or an `int` argument.
+* **A `unique_ptr` tree is destroyed recursively** (each node's destructor destroys its children first), so depth =
+  recursion depth. Measured on a trie holding one word: 300,000 letters fine, **1,000,000 letters: segfault** in the
+  destructor. Fix: an explicit-stack destructor that **moves** each child into the stack before its parent dies
+  (`stack.push_back(std::move(node->next[i]))`), so every node is freed already detached, one level deep. The cost of
+  safety: the `unique_ptr` trie ran ~1.45× slower than raw `new` (154 vs 106 ms, 300k words).
+* Writing that destructor has two traps. **Declaring any destructor stops the compiler generating moves**, so the
+  class silently becomes non-movable (`is_move_constructible_v` false): add `Trie(Trie&&) = default;` and the move
+  assignment. A move takes `T&&`, **not `const T&&`** (moving empties the source; GCC: *expected signature
+  ‘Trie::Trie(Trie&&)’*). And a **moved-from** object's root is null, so the destructor must check it before walking
+  (UBSan: *member access within null pointer*).
+* **Owns vs looks decides every pointer's type.** `unique_ptr` wherever something is **owned, created or freed** (a
+  parent's child slot, the root member, `make_unique`, a destructor's worklist that takes ownership to free). A raw
+  pointer wherever code **only looks** (a cursor walking the structure, a "find" that returns a node or `nullptr`).
+  `.get()` is the step from one to the other. Switching between them in one class isn't a smell; it's each line saying
+  which role it plays (Trie re-solve, DSA `NeetCode/09-Tries/README.md` `[1]`).
+* **Don't return an owner from a lookup.** Returning `unique_ptr` by value *moves the object out* of the structure.
+  Returning `const std::unique_ptr<T>&` compiles but (1) a walking cursor can't be a reference (a reference can't be
+  re-pointed), so you end up with a pointer to a smart pointer; (2) it leaks *how* objects are owned into the
+  interface; (3) "not found" has no clean value. Return `const T*` (may be null) or `const T&` (never null).
+* **Read `const` right to left.** `const T* p`: pointer to a `const T`, so `p->x = 1` fails (*assignment of member … in
+  read-only object*) but `p = &other` compiles. `T* const q`: a `const` pointer to `T`, so `q->x = 1` compiles but
+  `q = &other` fails (*assignment of read-only variable ‘q’*). Inside a `const` member function, `m_root.get()` still
+  gives a plain `T*`: `const` on the class stops at the `unique_ptr`, so write `const T*` cursors yourself.
+* **`const` doesn't stop `delete`.** `const T* d = …; delete d;` compiles: a `const` object must still be destroyable,
+  and ending a life isn't "modifying". Not freeing what you don't own is a convention, enforced by (1) **encapsulation**
+  (never hand node pointers out of the class: the Trie's `findNode` is private, its public methods return `bool`),
+  (2) the rule "raw pointers never own", so any `delete` on one stands out in review, (3) tools: a looker deleting
+  what a `unique_ptr` still owns → ASan *attempting double-free* when the owner frees it; clang-tidy's
+  `cppcoreguidelines-owning-memory` flags it statically. (Rust makes this a compile error; C++ leaves it to discipline
+  and tooling.)
+* **A doubly linked list: only one direction owns.** A node can't be owned by both neighbours (`unique_ptr` allows one
+  owner). So `std::unique_ptr<Node> next` (each node owns the one after it; the list's `head` owns the first) and a
+  raw `Node* prev` that only looks back; the list's `tail` is a raw looker too. Every node then has exactly one owner.
+  Rejected: `unique_ptr` both ways (impossible: two owners); `shared_ptr` both ways (each pair keeps the other alive, a
+  cycle that never frees, `[4]`); `shared_ptr` + `weak_ptr` `prev` works but pays reference counting on every link for
+  no gain, since a list has a clear owner chain. For an LRU cache (list + hash map), the map's values are raw `Node*`
+  too: the map finds nodes, it doesn't own them.
+* **The owning chain recurses on destruction, same as the trie.** Measured, 10⁶-node list: the default destructor
+  (freeing `next` frees its `next`, …) **segfaults**; `~List() { while (head) head = std::move(head->next); }` frees it
+  one node at a time (clean under ASan). `std::move(head->next)` detaches the second node, and assigning it to `head`
+  frees the old first node, which no longer owns anything, so nothing recurses.
 
 ### My answer in 2–3 sentences
 
