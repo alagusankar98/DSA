@@ -1,35 +1,34 @@
 struct TrieNode {
-    std::array<TrieNode*, 26> next{};
+    std::array<std::unique_ptr<TrieNode>, 26> next{};
     bool isEndOfWord = false;
 };
 class Trie {
 private:
-    TrieNode* m_root;
+    std::unique_ptr<TrieNode> m_root;
 
     TrieNode* findNode(std::string_view word) const {
-        TrieNode* current = m_root;
+        TrieNode* current = m_root.get();
         for(const unsigned char c : word) {
+            assert(std::islower(c));
             const int currentIdx = c - 'a';
             if(!current->next[currentIdx]) return nullptr;
-            current = current->next[currentIdx];
+            current = current->next[currentIdx].get();
         }
         return current;
     }
 public:
     Trie() {
-        m_root = new TrieNode();
+        m_root = std::make_unique<TrieNode>();
     }
-
-    Trie(const Trie&) = delete;
-    Trie& operator=(const Trie&) = delete;
     
     void insert(std::string_view word) {
         if(word.empty()) return;
-        TrieNode* current = m_root;
+        TrieNode* current = m_root.get();
         for(const unsigned char c : word) {
+            assert(std::islower(c));
             const int currentIdx = c - 'a';
-            if(!current->next[currentIdx]) current->next[currentIdx] = new TrieNode();
-            current = current->next[currentIdx];
+            if(!current->next[currentIdx]) current->next[currentIdx] = std::make_unique<TrieNode>();
+            current = current->next[currentIdx].get();
         }
         current->isEndOfWord = true;
     }
@@ -44,16 +43,5 @@ public:
         return (lastNode != nullptr);
     }
 
-    ~Trie() {
-        std::vector<TrieNode*> trieStack;
-        trieStack.push_back(m_root);
-
-        while(!trieStack.empty()) {
-            TrieNode* current = trieStack.back(); trieStack.pop_back();
-            for(std::size_t i = 0; i < current->next.size(); i++) {
-                if(current->next[i]) trieStack.push_back(current->next[i]);
-            }
-            delete current;
-        }
-    }
+    ~Trie() {}
 };
