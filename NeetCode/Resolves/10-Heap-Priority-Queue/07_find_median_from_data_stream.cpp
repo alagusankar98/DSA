@@ -1,48 +1,42 @@
 class MedianFinder {
 private:
-    std::priority_queue<int, std::vector<int>, std::less<int>> maxHeap; // Keeps the extra element
-    std::priority_queue<int, std::vector<int>, std::greater<int>> minHeap;
-    // [ (maxHeap..... top), (top, .... minHeap)]
+    std::priority_queue<int, std::vector<int>, std::less<int>> m_maxHeap; // Keeps the extra element
+    std::priority_queue<int, std::vector<int>, std::greater<int>> m_minHeap;
+    // [ (m_maxHeap..... top), (top, .... m_minHeap)]
 public:
     MedianFinder() {
         
     }
     
     void addNum(int num) {
-        if(maxHeap.empty()) {
-            maxHeap.emplace(num);
-        } else if(minHeap.empty()) {
-            minHeap.emplace(num);
-        } else if(num > minHeap.top()) {
-            minHeap.emplace(num);
+        if(m_maxHeap.empty()) {
+            m_maxHeap.emplace(num);
+            return;
+        }
+        
+        if(num > m_maxHeap.top()) {
+            m_minHeap.emplace(num);
         } else {
-            maxHeap.emplace(num);
+            m_maxHeap.emplace(num);
         }
 
-        while(!minHeap.empty() && !maxHeap.empty() && minHeap.top() < maxHeap.top()) {
-            // Transfer from maxHeap to minHeap
-            minHeap.emplace(maxHeap.top());
-            maxHeap.pop();
-        }
-
-        while(minHeap.size() > maxHeap.size()) {
-            maxHeap.emplace(minHeap.top());
-            minHeap.pop();
-        }
-
-        while(maxHeap.size() > (minHeap.size() + 1)) {
-            minHeap.emplace(maxHeap.top());
-            maxHeap.pop();
+        if(m_maxHeap.size() > (m_minHeap.size() + 1)) {
+            m_minHeap.emplace(m_maxHeap.top());
+            m_maxHeap.pop();
+        } else if(m_minHeap.size() > m_maxHeap.size()) {
+            m_maxHeap.emplace(m_minHeap.top());
+            m_minHeap.pop();
         }
     }
     
-    double findMedian() {
-        if(minHeap.size() == maxHeap.size()) {
+    double findMedian() const {
+        assert(!m_maxHeap.empty());
+        if(m_minHeap.size() == m_maxHeap.size()) {
             // Even count
-            return (static_cast<double>(minHeap.top()) + maxHeap.top()) / 2;
+            return (static_cast<double>(m_minHeap.top()) + m_maxHeap.top()) / 2;
         } else {
             // Odd count
-            return static_cast<double>(maxHeap.top());
+            return static_cast<double>(m_maxHeap.top());
         }
     }
 };
