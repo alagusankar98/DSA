@@ -1,42 +1,47 @@
-void serializeHelper(TreeNode* root, std::string& serializedString) {
+void serializeHelper(TreeNode* root, std::string& resultString) {
     if(!root) {
-        serializedString.append("#,");
+        resultString.append("#,");
         return;
     }
 
-    serializedString.append(std::to_string(root->val));
-    serializedString.push_back(',');
-    serializeHelper(root->left, serializedString);
-    serializeHelper(root->right, serializedString);
+    resultString.append(std::to_string(root->val));
+    resultString.push_back(',');
+    serializeHelper(root->left, resultString);
+    serializeHelper(root->right, resultString);
 }
-
 // Encodes a tree to a single string.
 std::string serialize(TreeNode* root) {
-    std::string serializedString;
-    serializeHelper(root, serializedString);
-    return serializedString;
+    std::string resultString;
+    serializeHelper(root, resultString);
+    return resultString;
 }
 
-TreeNode* deserializeHelper(const char*& idx, const char* end) {
-    if(idx >= end) return nullptr;
+TreeNode* deserializeHelper(const char*& begin, const char* end) {
+    if(begin >= end) return nullptr; // End of tree
 
-    if(*idx == '#') {
-        idx += 2;
+    if(*begin == '#') {
+        // Nullptr termination character
+        begin += 2; // Skip "#,"
         return nullptr;
     }
 
     int number = 0;
-    auto [ptr, ec] = std::from_chars(idx, end, number);
-    idx = ptr + 1; // To skip ','
+    auto [nonNumberPos, ec] = std::from_chars(begin, end, number);
+    if(ec != std::errc{}) {
+        // Return early on some other error
+        begin = end;
+        return nullptr;
+    }
+    begin = nonNumberPos + 1; // To skip ','
     TreeNode* newNode = new TreeNode(number);
-    newNode->left = deserializeHelper(idx, end);
-    newNode->right = deserializeHelper(idx, end);
+    newNode->left = deserializeHelper(begin, end);
+    newNode->right = deserializeHelper(begin, end);
     return newNode;
 }
 
 // Decodes your encoded data to tree.
 TreeNode* deserialize(std::string_view data) {
-    const char* idx = data.data();
-    const char* end = idx + data.size();
-    return deserializeHelper(idx, end);
+    const char* begin = data.data();
+    const char* end = begin + data.size();
+    return deserializeHelper(begin, end);
 }

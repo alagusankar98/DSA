@@ -12,12 +12,12 @@ int findMin(const std::vector<int>& nums) {
         const int mid = left + (right - left) / 2;
 
         if(nums[mid] <= nums[right]) {
-            // Right half is sorted
-            right = mid;
+            // Right half is sorted, safe to discard
+            right = mid; // Don't discard mid yet
         } else {
-            // Left half is sorted
             left = mid + 1;
         }
     }
+
     return -1;
 }
