@@ -1,15 +1,23 @@
 struct TrieNode {
-    std::array<TrieNode*, 26> val;
-    bool isDone;
-
-    TrieNode() : val(std::array<TrieNode*, 26>{}), isDone(false) {}
+    std::array<TrieNode*, 26> next{};
+    bool isEndOfWord = false;
 };
 class Trie {
 private:
-    TrieNode* m_dummyHead;
+    TrieNode* m_root;
+
+    TrieNode* findNode(std::string_view word) const {
+        TrieNode* current = m_root;
+        for(const unsigned char c : word) {
+            const int currentIdx = c - 'a';
+            if(!current->next[currentIdx]) return nullptr;
+            current = current->next[currentIdx];
+        }
+        return current;
+    }
 public:
     Trie() {
-        m_dummyHead = new TrieNode();
+        m_root = new TrieNode();
     }
 
     Trie(const Trie&) = delete;
@@ -17,48 +25,35 @@ public:
     
     void insert(std::string_view word) {
         if(word.empty()) return;
-
-        TrieNode* current = m_dummyHead;
-        
+        TrieNode* current = m_root;
         for(const unsigned char c : word) {
             const int currentIdx = c - 'a';
-            current->val[currentIdx] = current->val[currentIdx] ? current->val[currentIdx] : new TrieNode();
-            current = current->val[currentIdx];
+            if(!current->next[currentIdx]) current->next[currentIdx] = new TrieNode();
+            current = current->next[currentIdx];
         }
-        current->isDone = true;
+        current->isEndOfWord = true;
     }
     
-    bool search(std::string_view word) {
-        TrieNode* current = m_dummyHead;
-        for(const unsigned char c : word) {
-            const int currentIdx = c - 'a';
-            if(!current->val[currentIdx]) return false;
-            current = current->val[currentIdx];
-        }
-        return current->isDone;
+    bool search(std::string_view word) const {
+        TrieNode* lastNode = findNode(word);
+        return lastNode ? lastNode->isEndOfWord : false;
     }
     
-    bool startsWith(std::string_view prefix) {
-        TrieNode* current = m_dummyHead;
-        for(const unsigned char c : prefix) {
-            const int currentIdx = c - 'a';
-            if(!current->val[currentIdx]) return false;
-            current = current->val[currentIdx];
-        }
-        return true;
-    }
-
-    void trieDeleter(TrieNode* node) {
-        if(!node) return;
-
-        for(std::size_t i = 0; i < node->val.size(); i++) {
-            if(node->val[i]) trieDeleter(node->val[i]);
-            delete node->val[i];
-        }
+    bool startsWith(std::string_view prefix) const {
+        TrieNode* lastNode = findNode(prefix);
+        return (lastNode != nullptr);
     }
 
     ~Trie() {
-        trieDeleter(m_dummyHead);
-        delete m_dummyHead;
+        std::vector<TrieNode*> trieStack;
+        trieStack.push_back(m_root);
+
+        while(!trieStack.empty()) {
+            TrieNode* current = trieStack.back(); trieStack.pop_back();
+            for(std::size_t i = 0; i < current->next.size(); i++) {
+                if(current->next[i]) trieStack.push_back(current->next[i]);
+            }
+            delete current;
+        }
     }
 };
