@@ -300,8 +300,11 @@ object's memory too, until the last `weak_ptr` goes (`[4]` D).
   raw `Node* prev` that only looks back; the list's `tail` is a raw looker too. Every node then has exactly one owner.
   Rejected: `unique_ptr` both ways (impossible: two owners); `shared_ptr` both ways (each pair keeps the other alive, a
   cycle that never frees, `[4]`); `shared_ptr` + `weak_ptr` `prev` works but pays reference counting on every link for
-  no gain, since a list has a clear owner chain. For an LRU cache (list + hash map), the map's values are raw `Node*`
-  too: the map finds nodes, it doesn't own them.
+  no gain, since a list has a clear owner chain. **An LRU cache (list + hash map) has a better owner: the map.**
+  `std::unordered_map<int, std::unique_ptr<Node>>` owns every node, all list links (`prev`, `next`) are raw, and the
+  two sentinels are plain members (`Node head_, tail_;`, no allocation). Eviction = unlink, then `map_.erase(key)`,
+  which frees the node; no destructor to write and no recursive teardown, because no node owns another (verified:
+  800k random ops vs a reference, clean under ASan). Pick the owner that already decides each object's lifetime.
 * **The owning chain recurses on destruction, same as the trie.** Measured, 10⁶-node list: the default destructor
   (freeing `next` frees its `next`, …) **segfaults**; `~List() { while (head) head = std::move(head->next); }` frees it
   one node at a time (clean under ASan). `std::move(head->next)` detaches the second node, and assigning it to `head`
