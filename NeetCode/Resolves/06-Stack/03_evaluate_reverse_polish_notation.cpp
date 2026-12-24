@@ -1,16 +1,16 @@
-int evalRPN(const std::vector<std::string>& tokens) {
+int evalRPN(const std::vector<string>& tokens) {
     const int N = static_cast<int>(tokens.size());
-    // (n-1) operands for reducing 'n' numbers to 1
-    // 2*n - 1 total chars in N
-    // n = (N + 1) / 2
     std::vector<int> numberStack;
+    // One operator to reduces 2 numbers to 1
+    // So for 'n' numbers, need 'n-1' operators
+    // Total needed -> n + (n -1) -> 2n - 1 => N
+    // n => (N + 1) / 2
     numberStack.reserve((N + 1) >> 1);
-
     for(const auto& token : tokens) {
         if(token.size() == 1 && !std::isdigit(static_cast<unsigned char>(token[0]))) {
             assert(numberStack.size() > 1);
-            auto rhs = numberStack.back(); numberStack.pop_back();
-            auto lhs = numberStack.back(); numberStack.pop_back();
+            int rhs = numberStack.back(); numberStack.pop_back();
+            int lhs = numberStack.back(); numberStack.pop_back();
 
             switch(token[0]) {
                 case '+':
@@ -27,14 +27,14 @@ int evalRPN(const std::vector<std::string>& tokens) {
                     numberStack.push_back(lhs / rhs);
                     break;
                 default:
-                    throw std::runtime_error("Unexpected character");
+                    throw std::runtime_error("Unexpected token");
                     break;
             }
         } else {
-            const char* current = token.c_str();
-            const char* end = current + token.size();
             int number = 0;
-            const auto [ptr, ec] = std::from_chars(current, end, number);
+            const char* begin = token.c_str();
+            const char* end = begin + token.size();
+            auto [ptr, ec] = std::from_chars(begin, end, number);
             if(ptr == end && ec == std::errc{}) numberStack.push_back(number);
         }
     }

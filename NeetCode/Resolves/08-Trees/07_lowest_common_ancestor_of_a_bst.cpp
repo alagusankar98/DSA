@@ -3,7 +3,7 @@ TreeNode* lowestCommonAncestor(TreeNode* root, TreeNode* p, TreeNode* q) {
 
     TreeNode* current = root;
     while(current) {
-        if(p->val <= current->val && current->val <= q->val) {
+        if(current->val >= p->val && current->val <= q->val) {
             return current;
         } else if (current->val > q->val) {
             current = current->left;
@@ -11,6 +11,5 @@ TreeNode* lowestCommonAncestor(TreeNode* root, TreeNode* p, TreeNode* q) {
             current = current->right;
         }
     }
-
     return nullptr;
 }

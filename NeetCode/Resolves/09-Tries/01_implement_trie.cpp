@@ -6,13 +6,13 @@ class Trie {
 private:
     std::unique_ptr<TrieNode> m_root;
 
-    const TrieNode* findNode(std::string_view word) const {
+    const TrieNode* returnNode(std::string_view word) const {
         const TrieNode* current = m_root.get();
         for(const unsigned char c : word) {
             assert(std::islower(c));
-            const int currentIdx = c - 'a';
-            if(!current->next[currentIdx]) return nullptr;
-            current = current->next[currentIdx].get();
+            const int charIdx = c - 'a';
+            if(!current->next[charIdx]) return nullptr;
+            current = current->next[charIdx].get();
         }
         return current;
     }
@@ -25,25 +25,23 @@ public:
     Trie& operator=(Trie&&) = default;
     
     void insert(std::string_view word) {
-        if(word.empty()) return;
         TrieNode* current = m_root.get();
         for(const unsigned char c : word) {
             assert(std::islower(c));
-            const int currentIdx = c - 'a';
-            if(!current->next[currentIdx]) current->next[currentIdx] = std::make_unique<TrieNode>();
-            current = current->next[currentIdx].get();
+            const int charIdx = c - 'a';
+            if(!current->next[charIdx]) current->next[charIdx] = std::make_unique<TrieNode>();
+            current = current->next[charIdx].get();
         }
         current->isEndOfWord = true;
     }
     
     bool search(std::string_view word) const {
-        const TrieNode* lastNode = findNode(word);
-        return lastNode ? lastNode->isEndOfWord : false;
+        const TrieNode* searchNode = returnNode(word);
+        return searchNode ? searchNode->isEndOfWord : false;
     }
     
     bool startsWith(std::string_view prefix) const {
-        const TrieNode* lastNode = findNode(prefix);
-        return (lastNode != nullptr);
+        return returnNode(prefix) != nullptr;
     }
 
     ~Trie() {

@@ -1,35 +1,34 @@
 int leastInterval(const std::vector<char>& tasks, int n) {
-    std::array<uint16_t, 26> frequencyArray{};
+    std::array<int, 26> taskFrequency{};
     for(const unsigned char task : tasks) {
         assert(std::isupper(task));
-        frequencyArray[task - 'A']++;
+        taskFrequency[task - 'A']++;
     }
 
     std::vector<int> vec;
-    vec.reserve(frequencyArray.size());
+    vec.reserve(26);
     std::priority_queue<int, std::vector<int>, std::less<int>> maxHeap(std::less<int>{}, std::move(vec));
-
     for(int i = 0; i < 26; i++) {
-        if(frequencyArray[i] > 0) maxHeap.emplace(frequencyArray[i]);
+        if(taskFrequency[i] > 0) maxHeap.emplace(taskFrequency[i]);
     }
 
-    int taskCount = 0;
     std::vector<int> waitVector;
     waitVector.reserve(maxHeap.size());
+    int taskCount = 0;
     while(!maxHeap.empty()) {
-        const int prevSize = static_cast<int>(maxHeap.size());
-        for(int i = 0; !maxHeap.empty() && i <= n; i++) {
-            const int currentFrequency = maxHeap.top(); maxHeap.pop();
-            if(currentFrequency != 1) waitVector.push_back(currentFrequency - 1);
-        }
+        int prevSize = static_cast<int>(maxHeap.size());
 
-        // Transfer back to heap
+        for(int i = 0; !maxHeap.empty() && i <= n; i++) {
+            const int frequency = maxHeap.top(); maxHeap.pop();
+            if(frequency != 1) waitVector.push_back(frequency - 1);
+        }
+        
         while(!waitVector.empty()) {
             maxHeap.emplace(waitVector.back());
             waitVector.pop_back();
         }
 
-        taskCount += (maxHeap.empty() ? prevSize : n + 1);
+        taskCount += (maxHeap.empty() ? prevSize : (n + 1));
     }
     return taskCount;
 }

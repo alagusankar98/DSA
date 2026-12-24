@@ -11,7 +11,7 @@ public:
         m_keyValueMap[key].emplace_back(timestamp, value);
     }
     
-    std::string get(const std::string& key, int timestamp) {
+    std::string get(const std::string& key, int timestamp) const {
         if(auto it = m_keyValueMap.find(key); it != m_keyValueMap.end()) {
             auto& searchVector = it->second;
             const int n = static_cast<int>(searchVector.size());
@@ -22,17 +22,17 @@ public:
                 const int mid = left + (right - left) / 2;
                 const int currentVal = searchVector[mid].first;
 
-                if(currentVal == timestamp) return searchVector[mid].second;
-
-                if(currentVal < timestamp) {
-                    left = mid + 1;
-                } else {
+                if(currentVal == timestamp) {
+                    return searchVector[mid].second;
+                } else if (currentVal > timestamp) {
                     right = mid - 1;
+                } else {
+                    left = mid + 1;
                 }
             }
 
-            // right : [-1, n - 1], left: [0, n]
-            // Question: If above high value, return val[n-1], If below low value, return ""
+            // left: [0, n], right: [-1, n-1]
+            // Needed: "" if target is beyond left wall, n-1 if beyond right wall
             return (right >= 0) ? searchVector[right].second : "";
         }
         return "";

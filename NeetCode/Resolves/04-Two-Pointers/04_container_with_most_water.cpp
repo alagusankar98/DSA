@@ -8,12 +8,12 @@ int maxArea(const std::vector<int>& height) {
         const int width = (right - left);
         const int currentLeft = height[left];
         const int currentRight = height[right];
-        maxWater = std::max(maxWater, width * std::min(currentLeft, currentRight));
+        maxWater = std::max(maxWater, (width * std::min(currentLeft, currentRight)));
 
         if(currentLeft < currentRight) {
-            while(left < right && currentLeft >= height[left]) left++;
+            while((left < right) && (currentLeft >= height[left])) left++;
         } else {
-            while(left < right &&  currentRight >= height[right]) right--;
+            while((left < right) && (currentRight >= height[right])) right--;
         }
     }
     return maxWater;
