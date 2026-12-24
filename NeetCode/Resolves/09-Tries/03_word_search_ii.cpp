@@ -7,8 +7,18 @@ class Trie {
     private:
         std::unique_ptr<TrieNode> m_root;
 
-        void findWordsHelper(TrieNode* node, const std::vector<std::vector<char>>& board, int i, int j, std::vector<uint8_t>& seen, std::vector<std::string>& resultVector, std::string& wordSoFar) {
-            if(!node) return;
+        bool hasChildren(const TrieNode* node) const {
+            if(!node) return false;
+            for(auto& childNode : node->next) {
+                if(childNode) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool findWordsHelper(TrieNode* node, const std::vector<std::vector<char>>& board, int i, int j, std::vector<uint8_t>& seen, std::vector<std::string>& resultVector, std::string& wordSoFar) {
+            if(!node) return false;
             if(node->isEndOfWord) {
                 resultVector.push_back(wordSoFar);
                 node->isEndOfWord = false;
@@ -24,12 +34,17 @@ class Trie {
                     if(node->next[charIdx]) {
                         seen[rowIdx * columns + colIdx] = 1;
                         wordSoFar.push_back(board[rowIdx][colIdx]);
-                        findWordsHelper(node->next[charIdx].get(), board, rowIdx, colIdx, seen, resultVector, wordSoFar);
+                        if (findWordsHelper(node->next[charIdx].get(), board, rowIdx, colIdx, seen, resultVector, wordSoFar)) {
+                            // Pruning
+                            node->next[charIdx].reset();
+                        }
                         wordSoFar.pop_back();
                         seen[rowIdx * columns + colIdx] = 0;
                     }
                 }
             }
+
+            return !node->isEndOfWord && !hasChildren(node);
         }
     public:
         Trie() {
@@ -62,7 +77,10 @@ class Trie {
                     if(m_root->next[charIdx]) {
                         seen[i * columns + j] = 1;
                         wordSoFar.push_back(board[i][j]);
-                        findWordsHelper(m_root->next[charIdx].get(), board, i, j, seen, resultVector, wordSoFar);
+                        if (findWordsHelper(m_root->next[charIdx].get(), board, i, j, seen, resultVector, wordSoFar)) {
+                            // Pruning
+                            m_root->next[charIdx].reset();
+                        }
                         wordSoFar.pop_back();
                         seen[i * columns + j] = 0;
                     }
