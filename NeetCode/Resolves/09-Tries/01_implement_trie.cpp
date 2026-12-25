@@ -2,11 +2,12 @@ struct TrieNode {
     std::array<std::unique_ptr<TrieNode>, 26> next{};
     bool isEndOfWord = false;
 };
+
 class Trie {
 private:
     std::unique_ptr<TrieNode> m_root;
 
-    const TrieNode* returnNode(std::string_view word) const {
+    const TrieNode* searchNode(std::string_view word) const {
         const TrieNode* current = m_root.get();
         for(const unsigned char c : word) {
             assert(std::islower(c));
@@ -21,8 +22,8 @@ public:
         m_root = std::make_unique<TrieNode>();
     }
 
-    Trie (Trie&&) = default;
-    Trie& operator=(Trie&&) = default;
+    Trie(Trie&& ) = default;
+    Trie& operator=(Trie&& ) = default;
     
     void insert(std::string_view word) {
         TrieNode* current = m_root.get();
@@ -36,12 +37,12 @@ public:
     }
     
     bool search(std::string_view word) const {
-        const TrieNode* searchNode = returnNode(word);
-        return searchNode ? searchNode->isEndOfWord : false;
+        const TrieNode* lastNode = searchNode(word);
+        return lastNode ? lastNode->isEndOfWord : false;
     }
     
     bool startsWith(std::string_view prefix) const {
-        return returnNode(prefix) != nullptr;
+        return searchNode(prefix) != nullptr;
     }
 
     ~Trie() {
@@ -50,8 +51,8 @@ public:
 
         while(!trieStack.empty()) {
             auto current = std::move(trieStack.back()); trieStack.pop_back();
-            for(std::size_t i = 0; i < current->next.size(); i++) {
-                if(current->next[i]) trieStack.push_back(std::move(current->next[i]));
+            for(auto& node : current->next) {
+                if(node) trieStack.push_back(std::move(node));
             }
         }
     }

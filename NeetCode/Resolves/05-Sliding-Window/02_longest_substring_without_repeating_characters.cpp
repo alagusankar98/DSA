@@ -10,9 +10,9 @@ int lengthOfLongestSubstring(std::string_view s) {
         if(idxMap[rightIdx] > 0) {
             left = std::max(left, idxMap[rightIdx]);
         }
-        idxMap[rightIdx] = right + 1;
         const int width = (right - left + 1);
         maxCount = std::max(maxCount, width);
+        idxMap[rightIdx] = right + 1;
         right++;
     }
     return maxCount;

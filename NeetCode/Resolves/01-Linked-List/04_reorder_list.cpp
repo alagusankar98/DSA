@@ -1,4 +1,4 @@
-ListNode* reverseNodes(ListNode* head) {
+ListNode* reverse(ListNode* head) {
     ListNode* revHead = nullptr;
     while(head) {
         ListNode* nextNode = head->next;
@@ -14,26 +14,24 @@ void reorderList(ListNode* head) {
 
     ListNode* slow = &dummyNode;
     ListNode* fast = slow;
-
     while(fast && fast->next) {
         slow = slow->next;
         fast = fast->next->next;
     }
 
-    ListNode* secondHalfHead = slow->next;
-    slow->next = nullptr; // Cut off first and second half
-
-    secondHalfHead = reverseNodes(secondHalfHead); // Reverse second half
     ListNode* firstHalfHead = head;
+    ListNode* secondHalfHead = slow->next;
+    slow->next = nullptr;
+    secondHalfHead = reverse(secondHalfHead); // Reverse second half
 
     while(firstHalfHead && secondHalfHead) {
-        ListNode* firstHalfNextNode = firstHalfHead->next;
-        ListNode* secondHalfNextNode = secondHalfHead->next;
+        ListNode* firstHalfHeadNext = firstHalfHead->next;
+        ListNode* secondHalfHeadNext = secondHalfHead->next;
 
         firstHalfHead->next = secondHalfHead;
-        secondHalfHead->next = firstHalfNextNode;
+        secondHalfHead->next = firstHalfHeadNext;
 
-        firstHalfHead = firstHalfNextNode;
-        secondHalfHead = secondHalfNextNode;
+        firstHalfHead = firstHalfHeadNext;
+        secondHalfHead = secondHalfHeadNext;
     }
 }

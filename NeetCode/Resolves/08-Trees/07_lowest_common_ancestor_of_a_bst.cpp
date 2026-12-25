@@ -1,9 +1,9 @@
 TreeNode* lowestCommonAncestor(TreeNode* root, TreeNode* p, TreeNode* q) {
-    if(p->val > q->val) return lowestCommonAncestor(root, q, p);
+    if(p->val > q->val) std::swap(p, q);
 
     TreeNode* current = root;
     while(current) {
-        if(current->val >= p->val && current->val <= q->val) {
+        if(p->val <= current->val && q->val >= current->val) {
             return current;
         } else if (current->val > q->val) {
             current = current->left;

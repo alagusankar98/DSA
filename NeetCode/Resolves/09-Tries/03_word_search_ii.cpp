@@ -1,6 +1,16 @@
 struct TrieNode {
     std::array<std::unique_ptr<TrieNode>, 26> next{};
-    bool isEndOfWord = false;
+    int wordIdx = -1;
+};
+
+struct SearchContext {
+    public:
+        const std::vector<std::vector<char>>& board;
+        const std::vector<std::string>& words;
+        std::vector<uint8_t>& seen;
+        std::vector<std::string>& resultVector;
+        int rows;
+        int columns;
 };
 
 class Trie {
@@ -17,34 +27,30 @@ class Trie {
             return false;
         }
 
-        bool findWordsHelper(TrieNode* node, const std::vector<std::vector<char>>& board, int i, int j, std::vector<uint8_t>& seen, std::vector<std::string>& resultVector, std::string& wordSoFar) {
+        bool findWordsHelper(SearchContext& searchObj, TrieNode* node, int i, int j) {
             if(!node) return false;
-            if(node->isEndOfWord) {
-                resultVector.push_back(wordSoFar);
-                node->isEndOfWord = false;
+            if(node->wordIdx != -1) {
+                searchObj.resultVector.push_back(searchObj.words[node->wordIdx]);
+                node->wordIdx = -1;
             }
 
-            const int rows = static_cast<int>(board.size());
-            const int columns = static_cast<int>(board[0].size());
             static constexpr std::array<std::pair<int, int>, 4> directionArray = {{{0, 1}, {0, -1}, {1,0}, {-1, 0}}};
 
             for(const auto& [rowOffset, colOffset] : directionArray) {
-                if(int rowIdx = (i + rowOffset), colIdx = (j + colOffset); (rowIdx >= 0 && colIdx >= 0 && rowIdx < rows && colIdx < columns && !seen[rowIdx * columns + colIdx])) {
-                    const int charIdx = static_cast<unsigned char>(board[rowIdx][colIdx]) - 'a';
+                if(int rowIdx = (i + rowOffset), colIdx = (j + colOffset); (rowIdx >= 0 && colIdx >= 0 && rowIdx < searchObj.rows && colIdx < searchObj.columns && !searchObj.seen[rowIdx * searchObj.columns + colIdx])) {
+                    const int charIdx = static_cast<unsigned char>(searchObj.board[rowIdx][colIdx]) - 'a';
                     if(node->next[charIdx]) {
-                        seen[rowIdx * columns + colIdx] = 1;
-                        wordSoFar.push_back(board[rowIdx][colIdx]);
-                        if (findWordsHelper(node->next[charIdx].get(), board, rowIdx, colIdx, seen, resultVector, wordSoFar)) {
+                        searchObj.seen[rowIdx * searchObj.columns + colIdx] = 1;
+                        if (findWordsHelper(searchObj, node->next[charIdx].get(), rowIdx, colIdx)) {
                             // Pruning
                             node->next[charIdx].reset();
                         }
-                        wordSoFar.pop_back();
-                        seen[rowIdx * columns + colIdx] = 0;
+                        searchObj.seen[rowIdx * searchObj.columns + colIdx] = 0;
                     }
                 }
             }
 
-            return !node->isEndOfWord && !hasChildren(node);
+            return (node->wordIdx == -1) && !hasChildren(node);
         }
     public:
         Trie() {
@@ -54,7 +60,7 @@ class Trie {
         Trie(Trie&& ) = default;
         Trie& operator=(Trie&& ) = default;
 
-        void insertWord(std::string_view word) {
+        void insertWord(std::string_view word, int idx) {
             TrieNode* current = m_root.get();
             for(const unsigned char c : word) {
                 assert(std::islower(c));
@@ -62,26 +68,24 @@ class Trie {
                 if(!current->next[charIdx]) current->next[charIdx] = std::make_unique<TrieNode>();
                 current = current->next[charIdx].get();
             }
-            current->isEndOfWord = true;
+            current->wordIdx = idx;
         }
 
-        void accumulateWordsInBoard(const std::vector<std::vector<char>>& board, std::vector<std::string>& resultVector) {
+        void accumulateWordsInBoard(const std::vector<std::vector<char>>& board, const std::vector<std::string>& words, std::vector<std::string>& resultVector) {
             const int rows = static_cast<int>(board.size());
             const int columns = static_cast<int>(board[0].size());
             std::vector<uint8_t> seen(rows*columns, 0);
-            std::string wordSoFar;
+            SearchContext searchObj(board, words, seen, resultVector, rows, columns);
             // Start search from every idx of board
             for(int i = 0; i < rows; i++) {
                 for(int j = 0; j < columns; j++) {
-                    const int charIdx = static_cast<unsigned char>(board[i][j]) - 'a';
+                    const int charIdx = static_cast<unsigned char>(searchObj.board[i][j]) - 'a';
                     if(m_root->next[charIdx]) {
                         seen[i * columns + j] = 1;
-                        wordSoFar.push_back(board[i][j]);
-                        if (findWordsHelper(m_root->next[charIdx].get(), board, i, j, seen, resultVector, wordSoFar)) {
+                        if (findWordsHelper(searchObj, m_root->next[charIdx].get(), i, j)) {
                             // Pruning
                             m_root->next[charIdx].reset();
                         }
-                        wordSoFar.pop_back();
                         seen[i * columns + j] = 0;
                     }
                 }
@@ -106,14 +110,14 @@ public:
     std::vector<std::string> findWords(const std::vector<std::vector<char>>& board, const std::vector<std::string>& words) {
         // Form a trie of words to be searched
         Trie trieObj;
-        for(const auto& word : words) {
-            trieObj.insertWord(word);
+        for(int i = 0; i < static_cast<int>(words.size()); i++) {
+            trieObj.insertWord(words[i], i);
         }
 
         std::vector<std::string> resultVector;
         resultVector.reserve(words.size());
 
-        trieObj.accumulateWordsInBoard(board, resultVector);
+        trieObj.accumulateWordsInBoard(board, words, resultVector);
 
         return resultVector;
     }

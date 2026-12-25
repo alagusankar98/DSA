@@ -12,14 +12,14 @@ private:
         if(!current) return false;
 
         if(*begin == '.') {
-            for(auto& node : current->next) {
-                if(node) {
-                    if(searchHelper(node.get(), begin + 1, end)) return true;
-                }
+            // Check for any match in any character
+            for(const auto& node : current->next) {
+                if(searchHelper(node.get(), begin + 1, end)) return true;
             }
         } else {
-            assert(std::islower(*begin));
-            return searchHelper(current->next[*begin - 'a'].get(), begin + 1, end);
+            const int charIdx = static_cast<unsigned char>(*begin) - 'a';
+            assert(charIdx >= 0 && charIdx < 26);
+            return searchHelper(current->next[charIdx].get(), begin + 1, end);
         }
 
         return false;
@@ -46,6 +46,7 @@ public:
     bool search(std::string_view word) const {
         const char* begin = word.data();
         const char* end = begin + word.size();
+
         return searchHelper(m_root.get(), begin, end);
     }
 
