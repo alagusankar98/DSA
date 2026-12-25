@@ -262,6 +262,11 @@ object's memory too, until the last `weak_ptr` goes (`[4]` D).
   `if (up.get() != nullptr)` is just `if (up)`. Call `.get()` only when you need an actual raw, non-owning pointer (a
   cursor walking the structure). `shared_ptr` has the same three. Learned late, in the Trie re-solve (DSA
   `NeetCode/09-Tries/README.md` `[1]`).
+  * **The value itself is `*up`, never `*up.get()`.** `*up` gives a `T&` to the owned object (read it, write it, or
+    pass it on): with `std::unique_ptr<int> a = std::make_unique<int>(5);`, `*a = 7;` and `int x = *a;` work directly.
+    For a member, `a->field`. Same rule as a raw pointer: `*up` on an empty `unique_ptr` is undefined behaviour, so
+    check `if (up)` first when it can be empty. This is also how an owner reaches a function that takes `T&`:
+    `helper(*node->next[c])`, no `.get()` anywhere (Word Search II re-solve, DSA `NeetCode/09-Tries/README.md` `[3]`).
 * `explicit` means it converts to `bool` only where a condition is expected: `bool ok = up;` is a compile error
   (*cannot convert ‘std::unique_ptr<int>’ to ‘bool’*); `bool ok{up};` and `static_cast<bool>(up)` compile. The point:
   an owner can't silently turn into a `bool` or an `int` argument.
@@ -284,6 +289,17 @@ object's memory too, until the last `weak_ptr` goes (`[4]` D).
   Returning `const std::unique_ptr<T>&` compiles but (1) a walking cursor can't be a reference (a reference can't be
   re-pointed), so you end up with a pointer to a smart pointer; (2) it leaks *how* objects are owned into the
   interface; (3) "not found" has no clean value. Return `const T*` (may be null) or `const T&` (never null).
+* **Parameters follow the same rule: pointer when "nothing" is a valid input, reference when it isn't.** A helper
+  that must be given a real node takes `T&` (or `const T&` if it only reads), not `T*` plus `if (!node) return false;`.
+  The guard looks safe but is worse: it gives null an *answer* ("no children", "not found"), so a future caller who
+  passes null by mistake gets a plausible result instead of an error, and in a prune check "no children" reads as "safe
+  to delete". With a reference, "never null" is part of the signature and the compiler enforces it: a caller holding a
+  pointer or a `unique_ptr` has to write `*p` itself, so the null check visibly belongs at the call site, next to the
+  dereference (`if (next[c]) helper(*next[c]);`). Rule: **a function either defines what null means, or makes null
+  impossible; it never silently guesses.** If a pointer parameter must stay (C APIs, optional by design), `assert(p)`
+  at least fails loudly in a debug build. A reference can't be the *walking* cursor (it can't be re-pointed), so a loop
+  that steps down a structure (`current = current->next[c].get()`) keeps a raw pointer; references are for "here is
+  the one node to work on" (Word Search II re-solve, DSA `NeetCode/09-Tries/README.md` `[3]`).
 * **Read `const` right to left.** `const T* p`: pointer to a `const T`, so `p->x = 1` fails (*assignment of member … in
   read-only object*) but `p = &other` compiles. `T* const q`: a `const` pointer to `T`, so `q->x = 1` compiles but
   `q = &other` fails (*assignment of read-only variable ‘q’*). Inside a `const` member function, `m_root.get()` still
