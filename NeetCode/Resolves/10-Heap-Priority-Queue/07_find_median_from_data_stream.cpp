@@ -1,7 +1,7 @@
 class MedianFinder {
 private:
-    std::priority_queue<int, std::vector<int>, std::less<int>> m_maxHeap;
     std::priority_queue<int, std::vector<int>, std::greater<int>> m_minHeap;
+    std::priority_queue<int, std::vector<int>, std::less<int>> m_maxHeap;
 public:
     MedianFinder() {
         
@@ -13,10 +13,10 @@ public:
             return;
         }
 
-        if(num > m_maxHeap.top()) {
-            m_minHeap.emplace(num);
-        } else {
+        if(num < m_maxHeap.top()) {
             m_maxHeap.emplace(num);
+        } else {
+            m_minHeap.emplace(num);
         }
 
         if(m_minHeap.size() > m_maxHeap.size()) {
@@ -30,12 +30,9 @@ public:
     
     double findMedian() const {
         assert(!m_maxHeap.empty());
-
         if(m_maxHeap.size() == m_minHeap.size()) {
-            // Even size
             return (static_cast<double>(m_maxHeap.top()) + m_minHeap.top()) / 2;
         } else {
-            // Odd size
             return static_cast<double>(m_maxHeap.top());
         }
     }

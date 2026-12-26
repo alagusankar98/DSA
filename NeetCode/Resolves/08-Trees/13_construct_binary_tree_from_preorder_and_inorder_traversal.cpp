@@ -1,21 +1,23 @@
-TreeNode* buildTreeHelper(const std::unordered_map<int, int>& inorderIdxMap, const std::vector<int>& preorder, int& idx, int left, int right) {
-    if(left > right) return nullptr;
+TreeNode* buildTreeHelper(const std::unordered_map<int, int>& inorderMap, const std::vector<int>& preorder, int& currentIdx, int left, int right) {
+    if(left > right) return nullptr; // (left == right) still has a valid idx
 
-    const int currentVal = preorder[idx]; idx++;
-    const int currentIdx = inorderIdxMap.at(currentVal);
+    const int currentVal = preorder[currentIdx]; currentIdx++;
+    const int inorderIdx = inorderMap.at(currentVal);
     TreeNode* newNode = new TreeNode(currentVal);
-    newNode->left = buildTreeHelper(inorderIdxMap, preorder, idx, left, currentIdx - 1);
-    newNode->right = buildTreeHelper(inorderIdxMap, preorder, idx, currentIdx + 1, right);
+    newNode->left = buildTreeHelper(inorderMap, preorder, currentIdx, left, inorderIdx - 1);
+    newNode->right = buildTreeHelper(inorderMap, preorder, currentIdx, inorderIdx + 1, right);
 
     return newNode;
 }
+
 TreeNode* buildTree(const std::vector<int>& preorder, const std::vector<int>& inorder) {
+    std::unordered_map<int, int> inorderMap;
     const int n = static_cast<int>(inorder.size());
-    std::unordered_map<int, int> inorderIdxMap;
-    inorderIdxMap.reserve(n);
+    inorderMap.reserve(n);
     for(int i = 0; i < n; i++) {
-        inorderIdxMap[inorder[i]] = i;
+        inorderMap[inorder[i]] = i;
     }
-    int idx = 0;
-    return buildTreeHelper(inorderIdxMap, preorder, idx, 0, n - 1);
+
+    int currentIdx = 0;
+    return buildTreeHelper(inorderMap, preorder, currentIdx, 0, n - 1);
 }

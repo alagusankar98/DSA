@@ -1,4 +1,4 @@
-void serializeHelper(TreeNode* root, std::string& resultString) {
+void serializeHelper(const TreeNode* root, std::string& resultString) {
     if(!root) {
         resultString.append("#,");
         return;
@@ -9,31 +9,29 @@ void serializeHelper(TreeNode* root, std::string& resultString) {
     serializeHelper(root->left, resultString);
     serializeHelper(root->right, resultString);
 }
+
 // Encodes a tree to a single string.
-std::string serialize(TreeNode* root) {
+std::string serialize(const TreeNode* root) {
+    // 1,2,#,#,3,4,#,#,5,#,#,
     std::string resultString;
     serializeHelper(root, resultString);
     return resultString;
 }
 
 TreeNode* deserializeHelper(const char*& begin, const char* end) {
-    if(begin >= end) return nullptr; // End of tree
+    if(begin >= end) return nullptr;
 
     if(*begin == '#') {
-        // Nullptr termination character
-        begin += 2; // Skip "#,"
+        begin += 2;  // Skip '#' and ','
         return nullptr;
     }
 
     int number = 0;
     auto [nonNumberPos, ec] = std::from_chars(begin, end, number);
-    if(ec != std::errc{}) {
-        // Return early on some other error
-        begin = end;
-        return nullptr;
-    }
-    begin = nonNumberPos + 1; // To skip ','
+    if(nonNumberPos == begin || ec != std::errc{}) return nullptr;
+
     TreeNode* newNode = new TreeNode(number);
+    begin = nonNumberPos + 1; // To skip ','
     newNode->left = deserializeHelper(begin, end);
     newNode->right = deserializeHelper(begin, end);
     return newNode;
