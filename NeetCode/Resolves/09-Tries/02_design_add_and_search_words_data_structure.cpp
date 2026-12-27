@@ -7,19 +7,20 @@ class WordDictionary {
 private:
     std::unique_ptr<TrieNode> m_root;
 
-    bool searchHelper(const TrieNode* current, const char* begin, const char* end) const {
-        if(begin >= end) return current ? current->isEndOfWord : false;
-        if(!current) return false;
+    bool searchHelper(const TrieNode* node, const char* begin, const char* end) const {
+        if(!node) return false;
+        if(begin >= end) return node->isEndOfWord;
 
         if(*begin == '.') {
-            // Check for any match in any character
-            for(const auto& node : current->next) {
-                if(searchHelper(node.get(), begin + 1, end)) return true;
+            // Match any character
+            for(const auto& current : node->next) {
+                if(current) {
+                    if(searchHelper(current.get(), begin + 1, end)) return true;
+                }
             }
         } else {
             const int charIdx = static_cast<unsigned char>(*begin) - 'a';
-            assert(charIdx >= 0 && charIdx < 26);
-            return searchHelper(current->next[charIdx].get(), begin + 1, end);
+            return searchHelper(node->next[charIdx].get(), begin + 1, end);
         }
 
         return false;
@@ -46,10 +47,9 @@ public:
     bool search(std::string_view word) const {
         const char* begin = word.data();
         const char* end = begin + word.size();
-
         return searchHelper(m_root.get(), begin, end);
     }
-
+    
     ~WordDictionary() {
         std::vector<std::unique_ptr<TrieNode>> trieStack;
         if(m_root) trieStack.push_back(std::move(m_root));

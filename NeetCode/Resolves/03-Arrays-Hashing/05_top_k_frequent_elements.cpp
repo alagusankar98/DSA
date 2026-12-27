@@ -13,10 +13,9 @@ std::vector<int> topKFrequent(const std::vector<int>& nums, int k) {
     }
 
     std::vector<int> resultVector;
-    const std::size_t maxSize = static_cast<std::size_t>(k);
     resultVector.reserve(k);
-    for(int i = maxFrequency - 1; (resultVector.size() < maxSize) && (i >= 0); i--) {
-        for(std::size_t j = 0; (resultVector.size() < maxSize) && (j < bucketVector[i].size()); j++) {
+    for(int i = maxFrequency - 1; (resultVector.size() < static_cast<std::size_t>(k)) && (i >= 0); i--) {
+        for(std::size_t j = 0; (resultVector.size() < static_cast<std::size_t>(k)) && (j < bucketVector[i].size()); j++) {
             resultVector.push_back(bucketVector[i][j]);
         }
     }
