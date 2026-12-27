@@ -185,6 +185,21 @@ When tackling Arrays & Hashing problems, keep these patterns in mind:
     3. **No `reserve` on the frequency map.** This was the biggest measured cost: of a ~50 ms gap on 2M elements, the heap strategy was ~7 ms and rehashing ~865k inserts was most of the rest.
     4. An unused `n`, flagged by `-Wextra`.
 
+* **Re-solve (Dec 2026): bucket sort, measured, and why its textbook size loses.** The O(N) answer from *Alternative Approaches* above, finally written and timed. Count as before; then make buckets where **the index is the count** and each bucket holds the numbers with that count; walk from the highest count down, collecting until there are k. No comparisons: the slot position already is the order.
+    * **Size the buckets by the largest count, not by N.** The textbook sizes the array at N + 1, since no count can exceed N. But an empty `std::vector` is still 24 bytes (three pointers), so 1M of them is 24 MB to zero and free, which is slower than the heap for small k. Track the largest count while counting (`maxFreq = std::max(maxFreq, ++freq[num])`) and build only that many buckets: 26 here instead of 1,000,001. Measured on 1M numbers with ~100k distinct:
+
+        | k | Bucket, maxFreq slots | Bucket, N + 1 slots | Min-heap capped at k |
+        | ---- | ---- | ---- | ---- |
+        | 10 | 6.9 ms | 11.1 ms | 6.6 ms |
+        | 1,000 | 6.8 ms | 8.4 ms | 6.7 ms |
+        | 50,000 | **6.8 ms** | 8.0 ms | 11.2 ms |
+
+        The maxFreq version costs barely more than counting alone (6.4–6.7 ms) and stays flat at every k. The worst case is unchanged: if every number is equal, maxFreq = N.
+    * **Construct it, don't `reserve` it.** The code indexes into the slots (`buckets[count - 1].push_back(num)`), so they have to exist: `std::vector<std::vector<int>> buckets(maxFreq)`. `reserve` only sets aside capacity; `size()` stays 0 and every index would be out of bounds.
+    * **Index by `count - 1`.** No number has a count of 0, so slot 0 would always be empty; shifting by one gives exactly `maxFreq` slots.
+    * **Stop as soon as k are collected,** in both loops (`result.size() < k`), so the walk down doesn't scan the empty low buckets.
+    * **Interview line, updated:** capped min-heap when memory is tight or it's a stream (O(N log k), O(k) extra); bucket sort sized to the max count for O(N), and in practice it's as fast as counting.
+
 ### [6] Encode and Decode Strings
 
 * **The Core Pattern:** Length-Prefixed Serialization. Treat the array of strings like a network payload. Encode them by prepending the length of the string followed by a delimiter (e.g., `5#hello4#word`). Decode by reading the numerical length, skipping the delimiter, extracting the string using pointer arithmetic, and advancing the pointer.

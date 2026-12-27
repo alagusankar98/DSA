@@ -1,10 +1,10 @@
 int trap(const std::vector<int>& height) {
+    int totalWater = 0;
     const int n = static_cast<int>(height.size());
     int left = 0;
     int right = n - 1;
     int maxLeft = 0;
     int maxRight = 0;
-    int totalWater = 0;
 
     while(left < right) {
         if(height[left] < height[right]) {

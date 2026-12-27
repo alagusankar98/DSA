@@ -1,10 +1,10 @@
-bool subTreeHelper(TreeNode* p, TreeNode* q) {
+bool subTreeHelper(const TreeNode* p, const TreeNode* q) {
     if(!p && !q) return true;
     if(!p || !q) return false;
 
     return (p->val == q->val) && subTreeHelper(p->left, q->left) && subTreeHelper(p->right, q->right);
 }
-bool isSubtree(TreeNode* root, TreeNode* subRoot) {
+bool isSubtree(const TreeNode* root, const TreeNode* subRoot) {
     if(!subRoot) return true;
     if(!root) return false;
 

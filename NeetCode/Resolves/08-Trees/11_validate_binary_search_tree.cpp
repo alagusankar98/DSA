@@ -1,4 +1,4 @@
-bool bstHelper(TreeNode* root, TreeNode* minNode, TreeNode* maxNode) {
+bool bstHelper(const TreeNode* root, const TreeNode* minNode, const TreeNode* maxNode) {
     if(!root) return true;
 
     if(minNode && root->val <= minNode->val) return false;

@@ -1,23 +1,19 @@
 int carFleet(int target, const std::vector<int>& position, const std::vector<int>& speed) {
-    const int n = static_cast<int>(position.size());
     using PositionTimeRemainingPair = std::pair<int, double>;
     std::vector<PositionTimeRemainingPair> timeRemainingVector;
-    timeRemainingVector.reserve(n);
-
-    for(int i = 0; i < n; i++) {
-        double timeToTarget = static_cast<double>(target - position[i]) / speed[i];
-        timeRemainingVector.emplace_back(position[i], timeToTarget);
+    timeRemainingVector.reserve(position.size());
+    for(std::size_t i = 0; i < position.size(); i++) {
+        double timeRemaining = static_cast<double>(target - position[i]) / speed[i];
+        timeRemainingVector.emplace_back(position[i], timeRemaining);
     }
 
     std::sort(timeRemainingVector.begin(), timeRemainingVector.end(), std::greater<PositionTimeRemainingPair>());
-
     int fleetCount = 0;
     double carAheadTimeRemaining = 0;
-    for(int i = 0; i < n; i++) {
-        const double currentTimeRemaining = timeRemainingVector[i].second;
+    for(const auto& [_, currentTimeRemaining] : timeRemainingVector) {
         if(currentTimeRemaining > carAheadTimeRemaining) {
-            fleetCount++;
             carAheadTimeRemaining = currentTimeRemaining;
+            fleetCount++;
         }
     }
     return fleetCount;

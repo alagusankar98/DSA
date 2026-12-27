@@ -2,29 +2,23 @@ std::vector<int> topKFrequent(const std::vector<int>& nums, int k) {
     const int n = static_cast<int>(nums.size());
     std::unordered_map<int, int> frequencyMap;
     frequencyMap.reserve(n);
+    int maxFrequency = 0;
     for(const int num : nums) {
-        frequencyMap[num]++;
+        maxFrequency = std::max(maxFrequency, ++frequencyMap[num]);
     }
 
-    using frequencyNumPair = std::pair<int, int>;
-    std::vector<frequencyNumPair> vec;
-    vec.reserve(frequencyMap.size());
-    std::priority_queue<frequencyNumPair, std::vector<frequencyNumPair>, std::greater<frequencyNumPair>> minHeap(std::greater<frequencyNumPair>{}, std::move(vec));
-
-    for(const auto& [num, frequency] : frequencyMap) {
-        if(minHeap.size() < static_cast<std::size_t>(k)) {
-            minHeap.emplace(frequency, num);
-        } else if(frequency > minHeap.top().first) {
-            minHeap.pop();
-            minHeap.emplace(frequency, num);
-        }
+    std::vector<std::vector<int>> bucketVector(maxFrequency);
+    for(const auto& [key, frequency] : frequencyMap) {
+        bucketVector[frequency - 1].emplace_back(key);
     }
 
     std::vector<int> resultVector;
+    const std::size_t maxSize = static_cast<std::size_t>(k);
     resultVector.reserve(k);
-    while(!minHeap.empty()) {
-        resultVector.push_back(minHeap.top().second);
-        minHeap.pop();
+    for(int i = maxFrequency - 1; (resultVector.size() < maxSize) && (i >= 0); i--) {
+        for(std::size_t j = 0; (resultVector.size() < maxSize) && (j < bucketVector[i].size()); j++) {
+            resultVector.push_back(bucketVector[i][j]);
+        }
     }
     return resultVector;
 }
