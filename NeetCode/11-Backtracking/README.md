@@ -318,6 +318,18 @@ Start from every cell that could begin the path; from each, DFS into neighbours 
     Even a `uint16_t` mask outlives any n you could print. **The general rule:** a bitmask's width only becomes the real limit when the search is *pruned* or *counts* instead of listing everything (for example, counting N-Queens solutions without storing the boards). Then use `std::bitset<N>` or `vector<bool>`. Either way, an `assert(n <= 64)` documents the assumption in one line, the kind of guard an embedded reviewer looks for.
 * **Another approach worth knowing: swap in place.** Fix position `k` by swapping each of `nums[k…n−1]` into slot `k`, recurse on `k + 1`, then swap back. No `seen` at all and no separate `tempVector`: the array itself is the path, and swap-back is the un-choose step. It needs a mutable copy of `nums`.
 
+* **Re-solve (Dec 2026): the same wall, and the picture that got past it.** Blank again, then I tried to force Subsets' take/skip-with-an-index onto it, and the index ran off the end (wrapping with `% n` gave no end point at all). The same trap as the first pass's `i % n`, reached from a different direction. Take/skip walks the array in order and decides yes/no per element, so it can only say **which** elements, never **in what order**. Rereading this entry didn't help, because the shape is buried under the bitmask. What did was a slot-by-slot trace of `[1, 2, 3]`:
+
+    | call | path | unused | what it does |
+    | -- | -- | -- | -- |
+    | 1 | `[]` | {1, 2, 3} | try 1, then 2, then 3 |
+    | 2 | `[1]` | {2, 3} | try 2, then 3 |
+    | 3 | `[1, 2]` | {3} | try 3 → full, record |
+
+    **One call fills one slot and tries every unused element; one try = mark, push, recurse, pop, unmark.** No index walks the array, so nothing can run off the end. Written from that with a `seen` flag vector: correct on every input.
+    * **Correction to "the `reserve` itself matters little" above:** that holds at n ≤ 6. At n = 9 (362,880 permutations) the result vector regrows and moves every inner vector: 7.1–7.4 ms without `reserve(n!)` vs 6.2–6.5 ms with it (original 5.6 ms, whose by-value bitmask also needs no unmark).
+    * **Telling the two shapes apart:** "yes/no on each item, in order" → take/skip (Subsets, Combination Sum). "Pick one of these for the next slot" → a loop over the options (here, and N-Queens, Letter Combinations, Palindrome Partitioning).
+
 * **Time & Space Complexity:** **n!** leaves, each copied in O(n). The internal nodes add up to about **e · n!** (≈ 2.72 · n!), each doing an O(n) scan. So **O(n · n!)** time. **O(n)** auxiliary space (depth n, `tempVector`, the used record), plus **O(n · n!)** for the output.
 
 ### [6] Subsets II
