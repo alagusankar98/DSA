@@ -6,18 +6,18 @@ int findMin(const std::vector<int>& nums) {
     while(left <= right) {
         if(nums[left] <= nums[right]) {
             // [left .... right] is sorted
+            // left is the minimum
             return nums[left];
         }
 
         const int mid = left + (right - left) / 2;
 
         if(nums[mid] <= nums[right]) {
-            // Right half is sorted, safe to discard
-            right = mid; // Don't discard mid yet
+            // Throw away right half
+            right = mid;
         } else {
             left = mid + 1;
         }
     }
-
     return -1;
 }

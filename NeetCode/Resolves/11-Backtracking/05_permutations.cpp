@@ -1,10 +1,11 @@
 std::size_t factorial(std::size_t n) {
-    std::size_t prodcut = 1;
+    std::size_t product = 1;
     for(std::size_t i = 2; i <= n; i++) {
-        prodcut = i * prodcut;
+        product *= i;
     }
-    return prodcut;
+    return product;
 }
+
 struct PermutationContext {
     const std::vector<int>& nums;
     std::vector<std::vector<int>>& resultVector;
@@ -27,7 +28,6 @@ void permutationHelper(PermutationContext& obj) {
             obj.seen[i] = 0;
         }
     }
-
 }
 
 std::vector<std::vector<int>> permute(const std::vector<int>& nums) {
@@ -37,7 +37,8 @@ std::vector<std::vector<int>> permute(const std::vector<int>& nums) {
     path.reserve(nums.size());
     std::vector<uint8_t> seen(nums.size(), 0);
 
-    PermutationContext obj{nums, resultVector, path, seen};
+    PermutationContext obj(nums, resultVector, path, seen);
     permutationHelper(obj);
+
     return resultVector;
 }

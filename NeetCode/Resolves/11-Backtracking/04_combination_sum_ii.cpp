@@ -1,5 +1,5 @@
 struct SumContext {
-    const std::vector<int>& candidates;
+    const std::vector<int>& sortedCandidates;
     std::vector<std::vector<int>>& resultVector;
     std::vector<int>& path;
 };
@@ -9,31 +9,29 @@ void sumHelper(SumContext& obj, std::size_t currentIdx, int remaining) {
         obj.resultVector.push_back(obj.path);
         return;
     }
+    if(currentIdx >= obj.sortedCandidates.size()) return;
+    const int currentNum = obj.sortedCandidates[currentIdx];
+    if(currentNum > remaining) return;
 
-    if(currentIdx >= obj.candidates.size()) return;
-
-    const int currentNum = obj.candidates[currentIdx];
-    if(currentNum > remaining) return; // Prune early since sorted
-
-    // Take Branch
+    // Take Branch (Take Number and Move to next idx)
     obj.path.push_back(currentNum);
     sumHelper(obj, currentIdx + 1, remaining - currentNum);
 
-    // Skip Branch
+    // Skip Branch (Skip Number, Duplicates and Move to next idx)
     obj.path.pop_back();
-    while(((currentIdx + 1) < obj.candidates.size()) && obj.candidates[currentIdx] == obj.candidates[currentIdx + 1]) currentIdx++; // Skip idx in case of duplicates
-    sumHelper(obj, currentIdx + 1, remaining);
+    // currentIdx holds the first non-duplicate number AFTER currentIdx
+    while((currentIdx < obj.sortedCandidates.size()) && (currentNum == obj.sortedCandidates[currentIdx])) currentIdx++;
+    sumHelper(obj, currentIdx, remaining);
 }
 
 std::vector<std::vector<int>> combinationSum2(const std::vector<int>& candidates, int target) {
+    std::vector<int> sortedCandidates(candidates);
+    std::sort(sortedCandidates.begin(), sortedCandidates.end());
     std::vector<std::vector<int>> resultVector;
     std::vector<int> path;
-    path.reserve(candidates.size());
-    std::vector<int> candidatesCopy(candidates);
+    path.reserve(sortedCandidates.size());
 
-    std::sort(candidatesCopy.begin(), candidatesCopy.end());
-    SumContext obj{candidatesCopy, resultVector, path};
-
+    SumContext obj(sortedCandidates, resultVector, path);
     sumHelper(obj, 0, target);
     return resultVector;
 }
