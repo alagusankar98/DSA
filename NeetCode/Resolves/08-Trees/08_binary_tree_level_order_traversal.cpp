@@ -1,20 +1,20 @@
-std::vector<std::vector<int>> levelOrder(TreeNode* root) {
+std::vector<std::vector<int>> levelOrder(const TreeNode* root) {
     std::vector<std::vector<int>> resultVector;
-    std::vector<TreeNode*> currentLevel;
 
-    if(root) currentLevel.push_back(root);
+    std::queue<const TreeNode*> treeQueue;
+    if(root) treeQueue.push(root);
 
-    while(!currentLevel.empty()) {
-        std::vector<TreeNode*> nextLevel;
-        std::vector<int> levelValues;
-        levelValues.reserve(currentLevel.size());
-        for(TreeNode* node : currentLevel) {
-            levelValues.push_back(node->val);
-            if(node->left) nextLevel.push_back(node->left);
-            if(node->right) nextLevel.push_back(node->right);
+    while(!treeQueue.empty()) {
+        const std::size_t queueSize = treeQueue.size();
+        std::vector<int> levelVector;
+        levelVector.reserve(queueSize);
+        for(std::size_t i = 0; i < queueSize; i++) {
+            const TreeNode* node = treeQueue.front(); treeQueue.pop();
+            levelVector.push_back(node->val);
+            if(node->left) treeQueue.push(node->left);
+            if(node->right) treeQueue.push(node->right);
         }
-        resultVector.push_back(std::move(levelValues));
-        currentLevel = std::move(nextLevel);
+        resultVector.push_back(std::move(levelVector));
     }
 
     return resultVector;

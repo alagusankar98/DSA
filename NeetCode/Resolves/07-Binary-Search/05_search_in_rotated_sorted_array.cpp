@@ -13,7 +13,7 @@ int search(const std::vector<int>& nums, int target) {
 
             // Check if target is in left half
             if(nums[left] <= target && target <= nums[mid]) {
-                // Keep search in left half
+                // Keep search to left half
                 right = mid - 1;
             } else {
                 left = mid + 1;
@@ -23,7 +23,7 @@ int search(const std::vector<int>& nums, int target) {
 
             // Check if target is in right half
             if(nums[mid] <= target && target <= nums[right]) {
-                // Keep search in right half
+                // Keep search to right half
                 left = mid + 1;
             } else {
                 right = mid - 1;

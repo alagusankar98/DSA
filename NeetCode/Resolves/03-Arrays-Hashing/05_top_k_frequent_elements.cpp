@@ -1,7 +1,6 @@
 std::vector<int> topKFrequent(const std::vector<int>& nums, int k) {
-    const int n = static_cast<int>(nums.size());
     std::unordered_map<int, int> frequencyMap;
-    frequencyMap.reserve(n);
+    frequencyMap.reserve(nums.size());
     int maxFrequency = 0;
     for(const int num : nums) {
         maxFrequency = std::max(maxFrequency, ++frequencyMap[num]);
@@ -14,9 +13,9 @@ std::vector<int> topKFrequent(const std::vector<int>& nums, int k) {
 
     std::vector<int> resultVector;
     resultVector.reserve(k);
-    for(int i = maxFrequency - 1; (resultVector.size() < static_cast<std::size_t>(k)) && (i >= 0); i--) {
-        for(std::size_t j = 0; (resultVector.size() < static_cast<std::size_t>(k)) && (j < bucketVector[i].size()); j++) {
-            resultVector.push_back(bucketVector[i][j]);
+    for(auto firstIt = bucketVector.rbegin(); firstIt != bucketVector.rend() && resultVector.size() < static_cast<std::size_t>(k); firstIt++) {
+        for(auto secondIt = firstIt->begin(); secondIt != firstIt->end() && resultVector.size() < static_cast<std::size_t>(k); secondIt++) {
+            resultVector.push_back(*secondIt);
         }
     }
     return resultVector;
