@@ -3,9 +3,7 @@ private:
     using TimeStampStringPair = std::pair<int, std::string>;
     std::unordered_map<std::string, std::vector<TimeStampStringPair>> m_keyValueMap;
 public:
-    TimeMap() {
-        
-    }
+    TimeMap() {}
     
     void set(const std::string& key, const std::string& value, int timestamp) {
         m_keyValueMap[key].emplace_back(timestamp, value);
@@ -20,19 +18,20 @@ public:
 
             while(left <= right) {
                 const int mid = left + (right - left) / 2;
-                const int currentVal = searchVector[mid].first;
 
-                if(currentVal == timestamp) {
+                if(searchVector[mid].first == timestamp){
                     return searchVector[mid].second;
-                } else if (currentVal > timestamp) {
+                } else if(searchVector[mid].first > timestamp) {
                     right = mid - 1;
                 } else {
                     left = mid + 1;
                 }
             }
 
-            // left: [0, n], right: [-1, n-1]
-            // Needed: "" if target is beyond left wall, n-1 if beyond right wall
+            // Convergence: left -> [0, n] & right -> [-1, n - 1]
+            // Need: if (timestamp > last) -> return (n - 1)
+            // if (timestamp < first) -> return ""
+            // Passing criteria: Check right
             return (right >= 0) ? searchVector[right].second : "";
         }
         return "";
