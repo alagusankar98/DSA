@@ -51,14 +51,6 @@ stored in a growing `vector`; `ConfigPtr` pays +1/−1 on every `push_back`. The
 then shows the trap: `vector` still copies unless the move is `noexcept`.
 
 **Carry-forward:**
-* **From 02, open gap (missed three times: `CPP/02-Smart-Pointers/README.md` `[4]`, `[6]` Q4, §4 Q2):** what a
-  surviving `weak_ptr` keeps after count 0. The destructor always runs and the control block always stays; only the
-  object's own bytes depend on `make_shared` (kept with the block) vs a separate allocation (freed). **Ask it cold in
-  this topic's first drill.**
-* **From 01:** write `Buffer`'s move constructor and move assignment, and see why `vector` only uses a move
-  constructor marked `noexcept` (RAII `[8]`-1's dead end: `TempFile` / `Session` can't be returned or stored).
-* **From 02:** moving a counted handle: `ConfigPtr` has only copies, so `push_back` does +1 then −1 for nothing; a move
-  constructor hands the two pointers over with no count change.
 * `std::enable_shared_from_this` and deleting through a base pointer → Object model; the atomic reference count →
   Concurrency (from 02, not this topic).
 
@@ -263,9 +255,53 @@ still usable.
 anything that allocates, it turns a catchable error into `std::terminate`. And the sink parameter is a real design
 choice: overloads save one move; by value is one function that copies before it can alias.
 
+### [5] Stage 4 drill: spot the bug + follow-ups
+
+One question at a time; every answer checked by a compiled run first.
+
+**Carry-forward from 02, asked cold first: what does a surviving `weak_ptr` keep?** A `Config` with a long `std::string
+name`, the last `shared_ptr` destroyed, one `weak_ptr` left. Measured with a traced `new`/`delete`:
+
+| | `make_shared` | `shared_ptr(new)` |
+| - | ------------- | ----------------- |
+| last `shared_ptr` destroyed | `~Config()` runs; the string's text (28 bytes) freed | `~Config()` runs; text (28) and the `Config` (40) freed |
+| only the `weak_ptr` left | `lock()` null; the combined block (56) still allocated | `lock()` null; the control block (24) still allocated |
+| `weak_ptr` destroyed | 56 freed | 24 freed |
+
+My answer: the control block stays until the weak count is 0; with `make_shared` the memory isn't freed until the
+`weak_ptr` goes; with `new` only the control block stays. **Right** (the fourth time this came up, and the first right).
+One wrong word: with `make_shared` the `Config` "stays alive". It doesn't: its destructor has run and its string is
+freed; only the **bytes it used** stay allocated, because they share a block with the control block. *Destroyed, memory
+not returned yet.*
+
+| # | Snippet | My answer | Verdict and correction |
+| - | ------- | --------- | ---------------------- |
+| 1 | The traced `Config` above had a debug `~Config()`; `make_shared<Config>(Config{…})` showed a **second** 28-byte string allocation, gone when the destructor line was deleted | the destructor removes the generated move, so the temporary is copied | **right**; wrong word "deletes": the move is **not declared**. Measured: not declared → silently copies; `= delete` → compile error (`use of deleted function`), because a deleted function still wins overload resolution and then fails |
+| 1b | follow-up: keep the debug destructor and get the move back | add `Config(Config&&) = default;` | **half**: fixes that line, breaks the rest. Measured: declaring a move deletes the implicit copies (`Config b = a;` error), and the move *assignment* is still not declared, so `c = std::move(a)` falls back to the deleted copy assignment. Fix: all five, `= default` where not customised (Rule of 5), or no destructor at all (Rule of 0). Side fact: any declared constructor also stops `Config{"a", 1}` (no longer an aggregate) |
+| 2 | `void keep(const Chunk& c) { v.push_back(std::move(c)); }`: 1 copy, 0 moves, no warning even with `-Wall -Wextra` | `const Chunk&` can't become `Chunk&&`, so it falls back to the copy | **right** (`std::move` gives `const Chunk&&`; the move constructor needs a non-`const` source) |
+| 2b | the fix, for (a) a caller that keeps `c`, (b) one that hands it over | (a) keep the signature, the move falls back to a copy; (b) add a `Chunk&&` overload | (b) **right**, plus the caller must write `keep(std::move(c))`. (a) **half**: leaving `std::move` in *is* the bug; the copy is correct there, so write a plain `push_back(c)`. Never `std::move` what can't be moved from: it only misleads. Or one by-value `keep(Chunk c)` for both (`[4]`'s trade-off) |
+| 3 | `return std::move(c);` from a factory: 1 move | NRVO; "the compiler moves by default"; move makes it slow | **half**. `return c;` measured **0 copies, 0 moves**: NRVO builds `c` directly in the caller's variable, so nothing moves. `std::move(c)` isn't the *name* of a local, so NRVO can't apply. Without NRVO, `return c;` is moved automatically anyway, so `std::move` on a returned local never helps. GCC `-Wall`: `-Wpessimizing-move` |
+| 4 | `Packet { std::array<char, 4096>; std::string }`: moving 20 000 took ~15 ms vs ~1.9 ms for 20 000 4 KiB strings. What's left in `p` after a move? | `payload` and `tag` both default values; the speed: not sure, then (after fixing the first part) the array copies 4 KiB, the string moves its pointer; a `vector` payload would be far cheaper | `tag` **right** (empty here; formally "valid but unspecified"). `payload` **wrong**: still `'P'`. The chars *are* the member, with no pointer to take, so moving an array copies every element (like `[4]`'s `size_t`). The speed: **right** once that clicked. Vector prediction measured: `sizeof(Packet)` 4128 → 56, ~15 ms → ~2.1 ms. Correction: a `vector` is 24 bytes and a `string` 32, not "one pointer" each. Reading `p.payload[0]` after moving the vector version crashed: the buffer really was taken |
+| 5 | my 02 `ConfigPtr` (copies only) in a `vector`, 4 `push_back`s of a temporary: **14** count updates, every count ending where it started (1) | each push: copy (+1), temporary destroyed (−1); growth copies each old element too: 1 + 2 + 3 copies; 0 updates needed with a `noexcept` move constructor | **right**, measured 0 with one added. Missing: the move must **null both pointers** in the source, or the temporary's destructor does a `--` no `++` matched and frees the stored config |
+| 5b | why a count update costs more than its `++` | pointer chasing: the count is a separate block | **right** for `ConfigPtr`. For `std::shared_ptr` the update is also **atomic** once there are threads (02 `[3]`'s `lock` instructions). My question's premise ("more than `Buffer`") was wrong: a wasted `Buffer` copy costs a MiB |
+
+**Gaps found.** No concept missed outright; the misses were precision: "deletes" vs "not declared", "alive" vs "destroyed,
+memory kept", NRVO meaning *no* move, an array's move being a copy, and saying what a move leaves in its source.
+
 ---
 
 ## 4. Capstone
 
-*(Added at the end of the topic, designed from this topic, not copied from earlier capstones' shape. The problem
-statement goes here, then the review outcome.)*
+**Debug: a log pipeline that copies what it should move** (`06_capstone_pipeline.cpp`). Cold and unassisted.
+
+A producer builds `Batch`es of `Record`s (each with a 4 KiB `Payload` on the heap and a 256-byte inline header), pushes
+them into a `Queue`, and a consumer pops them and sums a checksum. The program compiles, runs and prints the right
+checksum, and it still copies payloads it should hand over, and leaves moved-from batches reporting contents they no
+longer have. This topic's bugs are silent, so the capstone is judged by counters, not crashes.
+
+**Done when:** (a) 0 `Payload` copies over the whole run; (b) every `Batch` the harness moved from reports size 0 and
+bytes 0; (c) 0 warnings with `-Wall -Wextra`, sanitizer-clean; (d) the checksum is right. `Payload` and the harness are
+given; everything between the PIPELINE markers is mine to change. Predictions first: a defaulted destructor, a
+`return std::move`, and whether moving a `Record` is as cheap as moving its `Payload`.
+
+*(The planted bugs are listed here only after I've finished.)*
