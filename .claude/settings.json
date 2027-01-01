@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/cpp_topic_map.py\"",
+            "timeout": 20,
+            "statusMessage": "Checking C++ exercise files for a topic map"
+          }
+        ]
+      }
+    ]
+  }
+}

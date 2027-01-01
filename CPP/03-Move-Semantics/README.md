@@ -201,6 +201,68 @@ from. An fd class like mine is still the right tool when the API gives an `int` 
 the vector stores it, rotation closes the old one, and a copy doesn't compile. The less of that I write by hand, the
 fewer places for a bug like 1 or 5 to hide.
 
+### [4] Stage 3: `ChunkList`, a growable list of `Buffer`s, from scratch (`04_chunk_list.cpp`)
+
+**The task.** `vector::push_back`, with me making the choices `[2]` left to the vector: how `push_back` takes a chunk
+(the sink-parameter question), and how a whole list is handed over. The growth step (allocate, move across, free) was
+given, as off-topic machinery; I wrote `push_back`, the moves, the destructor and `operator[]`. Requirements: (a) 8
+dying chunks, 0 copies; (b) a chunk still in use, exactly 1 copy; (c) `list.push_back(list[0])` on a full list;
+(d) moving a list costs 0 Buffer copies and 0 Buffer moves, and the source is empty and reusable.
+
+**My design.** Two overloads, `push_back(Buffer&&)` and `push_back(const Buffer&)`; a raw `Buffer*` with size and
+capacity; a `noexcept` move constructor and move assignment that take all three members and reset the source.
+
+| Q | My prediction | Actual | Verdict |
+| - | ------------- | ------ | ------- |
+| 1. moves for 8 dying chunks; would the other parameter choice change it? | 0 copies, each moved in; by value would copy into the parameter first | 0 copies, **15 moves** (8 brought in + 7 during growth); by value: also 15 | **right** for my overloads, **wrong** about by value |
+| 2. grow first, then read the argument | "that's what I do now" | part c: heap-use-after-free | **right**: predicted before running |
+| 3. `unique_ptr` array + compiler-written moves: does d pass? | don't know; then: the pointer is nulled, not sure about the sizes | the sizes are **copied**: `a.size()` still 5, the next `push_back` writes to a null array (SEGV) | worked out with a hint |
+
+**Part c: the bug I predicted.** `list[0]` returns a reference *into* `m_chunk`. On a full list, `grow()` moves every
+chunk to a new array and frees the old one, and only then did `push_back(const Buffer& other)` copy `other`, reading the
+freed array. ASan: "freed by `grow`", read by `Buffer(const Buffer&)`. Fix: copy `other` into a local **before**
+growing, then move the local in. A `Buffer&&` argument can't have this problem: a temporary never lives in the list.
+
+**Q1: by value is built straight from a temporary.** A parameter taken by value, given a temporary, is constructed
+in place (no copy, no move). Measured per push, growth excluded:
+
+| Argument | `&&` + `const&` overloads (mine) | one by-value `push_back` |
+| -------- | -------------------------------- | ------------------------ |
+| temporary `Buffer(…)` | 0 copies, 1 move | 0 copies, 1 move |
+| `std::move(named)` | 0 copies, 1 move | 0 copies, **2 moves** |
+| named, still in use | 1 copy, 1 move | 1 copy, 1 move |
+
+By value costs one extra move, only for `std::move(named)` (16 bytes for a `Buffer`). In exchange it's one function,
+and it's safe in part c automatically, because the copy happens before the body runs. The overloads save that move but
+need two functions and the copy-first fix. Either is a good answer if the trade-off is stated.
+
+**Q3: what a compiler-written move does with each member.** It moves member by member, and "move" means whatever the
+member's type says. A `unique_ptr` has a move constructor that nulls its source. A `size_t`, an `int` or a raw pointer
+has nothing to take, so moving it **copies** it, and the source keeps its value. Measured on a `unique_ptr` + `size_t`
+struct: after `b = std::move(a)`, `a.p` is null and `a.size` is still 5. So Rule of 0 works only when every member
+cleans up after its own move; a size that must agree with a pointer doesn't. The same kind of bug as the stale `size_`
+in `[2]`, made by the compiler this time.
+
+**The review.**
+1. **`noexcept` on both `push_back`s was false.** They allocate (`grow()`, and the copy of a `Buffer`), so they can
+   throw `bad_alloc`. Forced: `terminate called after throwing an instance of 'std::bad_alloc'`, with the caller's
+   `catch` never reached. `noexcept` says "this can't throw"; here it turned a recoverable error into a crash. Kept on
+   the moves, `size()` and `capacity()`, which genuinely can't throw.
+2. **It hid a second bug.** I set `m_capacity` to the doubled value *before* `grow()`. With `noexcept` removed, a failed
+   growth left capacity 2 on a 1-slot array, and the next push overflowed it (ASan: heap-buffer-overflow). Fix: do the
+   step that can throw first, update the members after. (Exception safety is RAII's topic; it's here because item 1 made
+   it reachable.)
+3. The growth block was duplicated in both overloads, which is how the bug existed twice. Now the `const&` version
+   copies and hands the copy to the `&&` version: one growth path, the same 1 copy + 1 move.
+4. Style: `std::exchange` in the move constructor's initializer list.
+
+After the fixes: all parts pass, and a forced failed growth is caught with the list unchanged (size 1, capacity 1) and
+still usable.
+
+**The lesson.** `noexcept` works both ways. True on a move, it lets containers move instead of copy (`[2]`). False on
+anything that allocates, it turns a catchable error into `std::terminate`. And the sink parameter is a real design
+choice: overloads save one move; by value is one function that copies before it can alias.
+
 ---
 
 ## 4. Capstone
