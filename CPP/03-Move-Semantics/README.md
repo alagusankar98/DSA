@@ -5,20 +5,65 @@
 >
 > **Build any experiment with:** `g++ -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined file.cpp && ./a.out`
 
-**Questions I should be able to answer cold by the end:**
+**Questions I should be able to answer cold, with the answers** *(filled in at the close, from what I built)*:
 * What does copying an owner cost (a deep copy, a count update), and when is that cost pure waste? What problem does
   moving solve that copying can't?
+  A deep copy allocates and copies every byte; a counted handle does a `++` now and a `--` later on a separate block
+  (atomic for `std::shared_ptr` once there are threads). It's pure waste when the source dies right after: 8 pushes of
+  1 MiB chunks made 15 deep copies, 15 MiB copied to store 8 (`[1]`), and 4 pushes of my `ConfigPtr` made 14 count
+  updates that all cancelled out (`[5]` 5). Moving hands the resource over instead, and it's the only way to hand over
+  something that must never be copied, like a file owner (`[1]` Act 2, `[3]`).
 * What is an rvalue, and what does `T&&` bind to? Why is a named `T&&` parameter itself an lvalue?
+  An rvalue is a value about to die with nobody able to name it again: a temporary (`Buffer(…)`, a function's
+  returned value) or something marked with `std::move`. `T&&` binds only to those, so an overload taking `T&&` knows
+  it may take the contents. But inside the function the parameter has a name and can be used on the next line, so it
+  is an lvalue again: `records_.push_back(r)` with `Record&& r` **copied** (capstone bug 2, `[2]`'s corrections).
+  Passing it on needs `std::move(r)`.
 * What does `std::move` actually do? (It moves nothing.) Why does `std::move` on a `const` object silently copy?
+  It's a cast: it marks an object as "you may take from this", and a constructor does the moving, if one exists. On a
+  class with only a copy it copies (`[1]`: still 15 copies). On a `const` object it gives `const T&&`, which a move
+  constructor can't take (moving changes the source), so `const T&` wins: 1 copy, 0 moves, no warning even with
+  `-Wall -Wextra` (`[5]` 2). Never write `std::move` on something that can't be moved from: it only misleads.
 * What does a move constructor do, and what state must the moved-from object be left in? What can I still do with it?
+  It takes the source's resources (pointers, handles) and resets the source so its destructor frees nothing: null
+  pointer, fd -1, **and** size 0, because the members must still agree with each other (a stale `size_` with a null
+  pointer crashed `print()`, `[2]`). Left undone it's two owners: use-after-free, then a double free. A moved-from
+  object is valid: it can be destroyed, assigned a new value and used again (`[2]` b, `[4]` d). For library types the
+  promise is only "valid but unspecified".
 * Why does `std::vector` only use a move constructor marked `noexcept` when it grows, and what happens without it?
+  `push_back` promises that if growth fails, the vector is unchanged. Copying the old elements leaves them intact if
+  one copy throws; moving empties them as it goes, and moving them back could throw too. So the vector moves only if
+  the move constructor is declared `noexcept`; otherwise it quietly copies: 7 deep copies left after I added a move
+  without it, 0 with it (`[2]`). It reads only the declaration. A move-only type is moved anyway, since there's no copy
+  to fall back to. And `noexcept` must be true: on a `push_back` that allocates it turned `bad_alloc` into
+  `std::terminate` (`[4]` review).
 * Rule of 5 / Rule of 0 again: when does the compiler generate the moves for me, and what quietly stops it
   (a user-declared destructor or copy)? How do I tell that a "move" was really a copy?
+  The compiler writes the moves only if I declare none of the destructor, the copy constructor, the copy assignment
+  and the moves. Declaring a destructor, even `= default`, makes the moves **not declared**, so rvalues fall back to
+  the copy silently (a debug `~Config()` added a second string allocation, `[5]` 1; capstone bug 1). Declaring a move
+  deletes the copies, and the move assignment still has to be declared on its own (`[5]` 1b). Rule of 0: let members
+  that own things (`unique_ptr`, `vector`, `string`) do it, but a generated move **copies** plain members, so a size
+  next to a pointer goes stale (`[4]` Q3). I tell a "move" was a copy by counting: copy counters, allocation traces.
 * What does returning a local by value cost (RVO / NRVO, guaranteed elision in C++17), and why does
   `return std::move(local);` make it worse?
+  Nothing, usually: `return c;` measured 0 copies and 0 moves, because NRVO builds the local directly in the caller's
+  variable (C++17 guarantees it for a returned temporary, and `T d = T();` builds `d` in place). `std::move(c)` isn't
+  the *name* of a local, so NRVO can't apply: 1 move (`[5]` 3; capstone: 1 Batch move per call). Without NRVO, a
+  returned local is moved automatically anyway, so `std::move` never helps there. GCC's `-Wall` says so:
+  `-Wpessimizing-move`. A usable move or copy must still exist, which is why `return log;` failed for `LogFile` (`[1]`).
 * Move-only types (`unique_ptr`, a file owner): how do I hand one over, return one from a factory, and store them in a
   `vector`? How should a function that *keeps* its argument take it (a sink parameter)?
+  Hand one over with `std::move(x)` (a temporary needs nothing); return it by name from a factory; `push_back` it into
+  a vector, which moves it. Copying must stay a compile error (`[3]`: 8 logs stored, 0 copies possible). A sink
+  either takes `T&&` plus a `const T&` overload that copies (saves one move), or one by-value `T` that it moves from
+  (one function; the copy happens before the body, so `push_back(list[0])` is safe automatically): `[4]`'s table. The
+  caller who is done writes `std::move`; a caller who keeps the object gets a copy, as it should (`[5]` 2b).
 * Is a move always cheap? (A `std::array` member, a short string that fits in the object itself.)
+  No: a move copies `sizeof(T)` bytes and takes only what sits behind a pointer. A `Packet` with a 4 KiB `std::array`
+  is 4128 bytes, and moving 20 000 took ~15 ms vs ~2 ms for 4 KiB strings; with a `vector` payload it's 56 bytes and
+  ~2 ms (`[5]` 4). The array's chars stay in the source, because moving a `char` is copying it. A capstone `Record`
+  is 296 bytes, of which its `Payload` is 32. Short strings kept inside the `std::string` copy the same way.
 
 **Prerequisites check (before stage 3):** value categories (lvalue / rvalue, what binds to `T&` and `const T&`) were
 drilled in `CPP/01-RAII/PREREQUISITES.md`; `noexcept` was met in RAII §1.2 (as "a promise, not a guard"); the five
@@ -53,6 +98,9 @@ then shows the trap: `vector` still copies unless the move is `noexcept`.
 **Carry-forward:**
 * `std::enable_shared_from_this` and deleting through a base pointer → Object model; the atomic reference count →
   Concurrency (from 02, not this topic).
+* **Forwarding references and `std::forward`** (`template<class T> void f(T&& x)`, where `T&&` binds to lvalues too)
+  → Templates. Not covered here: no templates yet.
+* **`emplace_back`** (build the element in place from constructor arguments) → Templates, since it forwards them.
 
 **Sources:** learncpp.com (main text) · cppreference (exact rules) · CppCon "Back to Basics" talks (tired blocks) · an LLM as quizmaster, with every claim checked by an experiment.
 
@@ -60,18 +108,92 @@ then shows the trap: `vector` still copies unless the move is `noexcept`.
 
 ## 1. Core Fundamentals
 
-*(One story, written as the topic goes: the pain (copies nobody needed, owners that can't be handed over) → the fix →
-how I used it → what it costs, each section pointing to the file where I did it. At the close, the answers to the cold
-questions go under them at the top.)*
+### 1.1 The pain: copies nobody needed, and owners that can't be handed over
+
+An owner that copies deep (RAII's `Buffer`) pays a full allocation and copy every time a container takes it or grows,
+even when the source dies a moment later: a vector storing 8 MiB of chunks copied 15 MiB (`[1]`). An owner that must
+never be copied (a file, a `unique_ptr`) is worse off: with its copy deleted, a factory can't return it and a vector
+can't store it, so it doesn't compile at all (`[1]` Act 2). Both want the same thing: *hand the resource over, leave
+the old object empty*.
+
+### 1.2 `T&&` and `std::move`: saying "this may be taken from"
+
+An rvalue is an object about to die that nobody can name again: a temporary, a returned value. `T&&` binds only to
+those, so a `T&&` overload knows it may take the contents. `std::move(x)` is only a cast that lets a named `x` bind to
+`T&&`: it moves nothing. A class with only a copy constructor copies anyway (`[1]` Q2); a `const` object gives
+`const T&&` and copies too (`[5]` 2). Inside a function a `T&&` parameter has a name, so it's an lvalue again: passing
+it on needs `std::move` once more (capstone bug 2).
+
+### 1.3 The move constructor and move assignment: take, then reset
+
+Take the pointers, then reset the source (null, -1, size 0) so its destructor does nothing and its members still agree
+(`[2]`: a stale size crashed `print()`). Assignment first frees what the target owned (`[2]` Q2), and checks for
+self-assignment. For an owner of a C handle, the same two steps make a move-only type (`[3]`). Cost: a few words
+copied, no allocation: moving a whole `ChunkList` was 0 element copies and 0 element moves (`[4]` d).
+
+### 1.4 `noexcept`: the promise containers check
+
+`vector` growth copies unless the move constructor is declared `noexcept`, because a move that throws halfway would
+leave it half-moved (`[2]`: 7 copies → 0). It's a promise checked only by its declaration, so it must be true: a
+`noexcept` `push_back` that allocates turned `bad_alloc` into `std::terminate` (`[4]`). Moves get it; anything that
+allocates doesn't.
+
+### 1.5 Who writes the moves: Rule of 0 and what switches it off
+
+The compiler writes both moves (member by member, `noexcept` when every member's is) only when I declare no destructor,
+copy or move. A declared destructor, even `= default`, makes the moves not declared, and rvalues silently copy
+(`[5]` 1, capstone bug 1). A generated move takes what members own (`unique_ptr` nulls its source) but *copies* plain
+members, so a size next to a pointer goes stale (`[4]` Q3). So: Rule of 0 when members own themselves; otherwise all
+five, written as a set.
+
+### 1.6 Returning and taking: NRVO and sink parameters
+
+`return local;` costs nothing (NRVO builds it in the caller) or, failing that, a move; `return std::move(local);` blocks
+NRVO and always costs a move (`[5]` 3). A function that keeps its argument takes `T&&` + `const T&` (the copy made
+before anything can invalidate the source, `[4]` c), or one by-value `T` at one extra move (`[4]`'s table).
+
+### 1.7 What a move costs
+
+About `sizeof(T)`: only data behind a pointer is taken; data stored inside the object is copied. A 4 KiB `std::array`
+member made a `Packet` move ~8× slower than a vector-backed one (`[5]` 4). A counted handle's move skips the count
+update entirely (`[5]` 5), which matters most when the count is atomic.
 
 ## 2. Quick Reference
 
-*(Rules and a cheat sheet, filled in as I learn.)*
+| Situation | Write |
+| --------- | ----- |
+| class owns a raw resource | all five special members; moves `noexcept`, taking with `std::exchange(other.x, reset)` |
+| members own themselves (`unique_ptr`, `vector`, `string`) and nothing must be reset | none of the five (Rule of 0) |
+| need a destructor for logging or debugging | then declare all five, `= default` where not customised |
+| named object I'm done with, passed to a sink | `std::move(x)`, and don't use `x` again except to assign or destroy it |
+| temporary, or `return local;` | nothing: no `std::move` |
+| `const` object, or something I keep using | nothing: a copy is what happens and what's wrong to hide |
+| a function that keeps its argument | `T&&` + `const T&` overloads, or one by-value `T` it moves from |
+| `noexcept` | on moves, `swap`, destructors; never on anything that allocates |
+
+* **How to check a "move" really moved:** a copy counter, an allocation trace, or `-Wall` (`-Wpessimizing-move`). No
+  compiler warning catches `std::move` on a `const` or a destructor that suppressed the moves (`[5]`).
+* **What a move leaves:** my classes, empty and reusable; library types, "valid but unspecified".
+* A generated move copies `int`s, sizes and raw pointers: they are not reset (`[4]` Q3).
 
 ### My answer in 2–3 sentences
 
-*(Interview answers to the questions at the top. I attempt each one first; each note says what came from my attempt and
-what was corrected.)*
+* **Why move semantics?** Copying an owner whose source is about to die wastes an allocation and a full copy (or a count
+  update), and some owners must never be copied at all. A move hands the resource over and leaves the source empty, at
+  the cost of a few words. *(From `[1]`: I found the waste; the fix came in `[2]`.)*
+* **What does `std::move` do?** Nothing at run time: it's a cast that lets the object bind to `T&&`, and the move
+  constructor does the work if there is one. On a `const` object or a class without a move, it copies. *(`[2]`, `[5]` 2:
+  my reason was right, the fix for a caller who keeps the object was corrected.)*
+* **Why `noexcept` on a move constructor?** `vector` promises a failed `push_back` changes nothing; a move that could
+  throw halfway through growth would break that, so the vector copies unless the move is declared `noexcept`. *(`[2]`:
+  worked out from three hints, then stated myself.)*
+* **When does the compiler write the moves?** Only when I declare no destructor, copy or move; a declared destructor,
+  even `= default`, makes them not declared, and rvalues silently copy. *(`[5]` 1, capstone Q1: I predicted "no
+  difference" for `= default`; wrong.)*
+* **What does `return std::move(local)` cost?** One move more than `return local;`, which NRVO makes free. *(`[5]` 3,
+  capstone Q2: corrected twice on "the compiler moves by default".)*
+* **Is a move always cheap?** No: it copies `sizeof(T)`, so inline arrays and short strings are copied byte for byte.
+  *(`[5]` 4: my answer once the array's layout clicked; capstone Q3 right.)*
 
 ---
 
@@ -304,4 +426,32 @@ bytes 0; (c) 0 warnings with `-Wall -Wextra`, sanitizer-clean; (d) the checksum 
 given; everything between the PIPELINE markers is mine to change. Predictions first: a defaulted destructor, a
 `return std::move`, and whether moving a `Record` is as cheap as moving its `Payload`.
 
-*(The planted bugs are listed here only after I've finished.)*
+**Outcome (Jan 2, 2027): passed, cold and unassisted.** `ALL PASS`, 0 warnings, sanitizer-clean, harness unchanged.
+167 Payload copies → **0**; every moved-from batch empty.
+
+**The eight planted bugs, all found and fixed:**
+
+| # | Bug | Cold question | Symptom | My fix |
+| - | --- | ------------- | ------- | ------ |
+| 1 | `~Record() = default;` | 6 | a declared destructor, even defaulted, makes the moves not declared: every `Record` copied | removed it (Rule of 0) |
+| 2 | `add(Record&& r) { records_.push_back(r); }` | 2 | a named `T&&` is an lvalue: copied | `std::move(r)` |
+| 3 | `Batch(Batch&&)` without `noexcept` | 5 | `vector<Batch>` growth copied whole batches | `noexcept` |
+| 4 | the move constructor copied `bytes_` | 4 | a moved-from batch reported bytes it no longer had | `std::exchange(other.bytes_, 0)` |
+| 5 | `Batch& operator=(Batch&&) = default;` | 4, 6 | the generated move assignment copies `bytes_` too | hand-written, resetting `bytes_` |
+| 6 | `push(const Batch& b) { …push_back(std::move(b)); }` | 3, 8 | `std::move` on `const`: copied, and the caller's batch was never emptied | `push(Batch&& b)` |
+| 7 | `return std::move(b);` in `make_batch` | 7 | 1 extra Batch move per batch, `-Wpessimizing-move` | `return b;` |
+| 8 | `Batch b = batches_.back();` in `pop` | 1, 3 | copied an element about to be popped: the one place `std::move` is needed | `std::move(batches_.back())` |
+
+(Bugs 4 and 5 are the same missing reset, in the move constructor and the move assignment.)
+
+**Predictions:**
+
+| Q | My prediction | Actual | Verdict |
+| - | ------------- | ------ | ------- |
+| 1. is `~Record() = default;` different from no line? | no; if wrong, no moves generated and copies used | different: user-declared, so moves not declared: 72 Payload copies with only this bug left (measured) | **wrong**, the hedge named the right mechanism |
+| 2. Batch moves from `return std::move(b);` vs `return b;` | one, on the vector member, which moves the `Record`s too | **1** vs **0** per call; Payload moves 12 in both: a `vector` move takes its buffer and touches no element | **half**: the count right, "moves the Records" wrong (the same as `[4]` d) |
+| 3. is moving a `Record` as cheap as moving its `Payload`? | no: the array is stored inline | `sizeof(Record)` 296 vs `sizeof(Payload)` 32 | **right** |
+
+**Review notes** (none affect correctness): `records_.clear()` before the move assignment is redundant, since a
+`vector`'s move assignment frees its old elements anyway. Counting moves in the move assignment made the printed Batch
+moves 26 instead of 20; that counter was informational.

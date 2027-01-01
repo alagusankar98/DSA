@@ -35,8 +35,16 @@
 //       Record as cheap as moving its Payload? Why or why not?
 //
 // PREDICTION:
+//  Q1. I think, no. If I'm wrong, then Compiler does not generate moves, but copy exists.
+//  Q2. Just one on the std::vector<> member, which triggers move on the Record as well.
+//  Q3. Record is costly compared to Record, because array is just a continuous element without a separate container like vector
 //
-// ACTUAL:
+// ACTUAL: (filled in by the assistant from my runs)
+//  ALL PASS, 0 warnings, sanitizer-clean. Payload copies 167 -> 0. All 8 planted bugs fixed (list in README section 4).
+//  Q1. Wrong: "= default" is still user-declared, so the moves aren't declared. With only that bug left: 72 copies.
+//  Q2. Half: 1 Batch move per call with std::move, 0 with "return b;". But the vector move doesn't move the Records:
+//      Payload moves were 12 either way.
+//  Q3. Right: sizeof(Record) 296 vs sizeof(Payload) 32; the 256-byte header is copied by every Record move.
 //
 // Build: g++ -std=c++20 -Wall -Wextra -g -fsanitize=address,undefined 06_capstone_pipeline.cpp && ./a.out
 
@@ -74,7 +82,7 @@ struct Record {
     Payload payload;
 
     Record(int i, char c) : id(i), payload(c) { header[0] = c; }
-    ~Record() = default;
+    // ~Record() = default;
 };
 
 class Batch {
@@ -84,13 +92,22 @@ public:
     Batch() = default;
     Batch(const Batch&) = default;
     Batch& operator=(const Batch&) = default;
-    Batch(Batch&& other) : records_(std::move(other.records_)), bytes_(other.bytes_) { ++g_batch_moves; }
-    Batch& operator=(Batch&& other) = default;
+    Batch(Batch&& other) noexcept : records_(std::move(other.records_)), bytes_(std::exchange(other.bytes_, 0)) { ++g_batch_moves; }
+    Batch& operator=(Batch&& other) noexcept {
+        if(&other == this) return *this;
+        records_.clear();
+
+        records_ = std::move(other.records_);
+        bytes_ = std::exchange(other.bytes_, 0);
+
+        ++g_batch_moves;
+        return *this;
+    }
     ~Batch() = default;
 
     void add(Record&& r) {
         bytes_ += r.payload.size();
-        records_.push_back(r);
+        records_.push_back(std::move(r));
     }
     std::size_t size() const { return records_.size(); }
     std::size_t bytes() const { return bytes_; }
@@ -104,16 +121,16 @@ public:
 Batch make_batch(int first_id, int n) {
     Batch b;
     for (int i = 0; i < n; ++i) b.add(Record(first_id + i, char('a' + (first_id + i) % 26)));
-    return std::move(b);
+    return b;
 }
 
 class Queue {
     std::vector<Batch> batches_;
 public:
-    void push(const Batch& b) { batches_.push_back(std::move(b)); }
+    void push(Batch&& b) { batches_.push_back(std::move(b)); }
     bool empty() const { return batches_.empty(); }
     Batch pop() {
-        Batch b = batches_.back();
+        Batch b = std::move(batches_.back());
         batches_.pop_back();
         return b;
     }
