@@ -23,8 +23,25 @@
 //   Q3. Does the vector move or refuse to move your LogFiles when it grows, and what decides that here?
 //
 // PREDICTION:
-//
-// ACTUAL:
+//  Q1. I wrote three (move, move assignment, destructor) and deleted copies. Since I used posix apis, I had access to int
+//  file descriptor and not a FILE*, so I can't use a unique_ptr<> with a file fd. I could create a new around fileFd
+//  and wrap it in a unique_ptr with custom destructor and remove entirely all 5 and let compiler generate
+//  Q2. The old file is closed just before move assignment steals. New file is closed when log is deleted.
+//  Q3. Vector moves, since I deleted copy so fallback fails and move is marked noexcept, so it is preferred
+// ACTUAL: (filled in by the assistant from my runs)
+//  All of a-e pass, clean under ASan/UBSan/LSan, after four fixes that had nothing to do with moves:
+//   1. the move assignment had no "return *this;" -> a warning, then UBSan stopped the run at line 76;
+//   2. open(path, O_RDWR) doesn't create the file -> every open returned -1, every count was 0;
+//   3. the constructor didn't check for -1 -> part e printed "no exception", and that hid bug 2;
+//   4. line() wrote no newline -> c and d printed NO.
+//  Then a fifth: O_CREAT without the permissions argument. open read garbage (020, 0120, 01120...), c_old.txt got
+//  01120, no read for the owner, so the harness's read-back failed with EACCES. Fixed with 0666 (umask -> -rw-r--r--)
+//  and O_TRUNC.
+//  Q1. Right count for my design (3 written, copies deleted). But POSIX didn't force the int: fopen gives a FILE*,
+//      which fits unique_ptr, and then I'd write none of the five. My hand-written Rule of 5 is where bug 1 came from.
+//  Q2. Right: closeFile() inside the move assignment, just before the steal.
+//  Q3. Right: it moves. The deleted copy alone decides that (no copy to fall back to); noexcept is needed for the
+//      static_assert and keeps the vector's "no change on failure" promise.
 //
 // Build: g++ -std=c++20 -Wall -Wextra -g -fsanitize=address,undefined 03_logfile_handover.cpp && ./a.out
 
@@ -38,9 +55,72 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <string.h>
+
+// struct CustomFileDestructor {
+//     public:
+//         void operator() (FILE* file_ptr) const{
+//             ::close(file_ptr);
+//         }
+// };
 
 // YOUR CODE HERE: class LogFile
+class LogFile {
+private:
+    int m_fileFd;
 
+    void closeFile() noexcept {
+        if(m_fileFd != -1) ::close(m_fileFd);
+    }
+public:
+    explicit LogFile(const char* path) {
+        if(m_fileFd = ::open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666); m_fileFd == -1) {
+            throw std::runtime_error(strerror(errno));
+        }
+    }
+
+    LogFile(const LogFile& ) = delete;
+    LogFile& operator=(const LogFile&) = delete;
+
+    LogFile (LogFile&& other) noexcept {
+        m_fileFd = other.m_fileFd;
+        other.m_fileFd = -1;
+    }
+
+    LogFile& operator=(LogFile&& other) noexcept {
+        if(&other == this) return *this;
+        closeFile(); // Release original resource before stealing
+        
+        m_fileFd = other.m_fileFd;
+        other.m_fileFd = -1;
+
+        return *this;
+    }
+
+    void line(std::string_view text) {
+        if(m_fileFd == -1) return; // On a moved object
+
+        const char* currentPtr = text.data();
+        ssize_t remaining = static_cast<ssize_t>(text.size());
+        while(remaining > 0) {
+            if (ssize_t totalWritten = ::write(m_fileFd, currentPtr, remaining); totalWritten != -1) {
+                remaining -= totalWritten;
+                currentPtr += totalWritten;
+            } else {
+                throw std::runtime_error(strerror(errno));
+            }
+        }
+
+        ::write(m_fileFd, "\n", 1); // New line
+    }
+
+    ~LogFile() {
+        closeFile();
+    }
+};
 
 // ------------------------------------------------ harness, don't change ------------------------------------------------
 

@@ -159,6 +159,48 @@ promises never to throw: `noexcept`. With it, the copies went from 7 to **0**. T
 **The lesson.** A move constructor without `noexcept` compiles, runs, and quietly loses its main benefit: the vector goes
 back to copying, with no warning. Only counting the copies showed it.
 
+### [3] `LogFile`: an owner that can be handed over but never copied (`03_logfile_handover.cpp`)
+
+**The pain.** `[1]` Act 2: copying a `LogFile` must stay impossible (two owners would close one file twice), but then a
+factory can't return one and a vector can't store one. The task: handing over works, copying doesn't compile, the file
+is closed exactly once on every path, with as few of the five special members written by hand as possible.
+
+**What I built.** A class owning a POSIX fd (`::open` / `::write` / `::close`): copies deleted, a `noexcept` move
+constructor and move assignment that take the fd and leave -1 behind, and a destructor that closes anything but -1.
+`line()` skips a moved-from log and loops until `::write` has written everything.
+
+| Q | My prediction | Actual | Verdict |
+| - | ------------- | ------ | ------- |
+| 1. the five special members | I wrote three (both moves, the destructor) and deleted the copies; an `int` can't go in a `unique_ptr`, so Rule of 0 would need a wrapper | matches my code | **right count**, wrong reason (below) |
+| 2. when the old file closes on rotation | in the move assignment, just before the steal | `closeFile()` there; 1 file open after the rotate | **right** |
+| 3. does the vector move or copy on growth? | moves: the copy is deleted, and the move is `noexcept` | 8 open, then 0 | **right**; the deleted copy alone decides it (`[2]`) |
+
+**The bugs, in the order they showed up.** None was about moves; all came from writing the resource handling myself.
+1. **No `return *this;`** in the move assignment: a warning, then UBSan stopped the run ("execution reached the end of a
+   value-returning function"). Falling off the end of a function that returns a value is undefined behaviour.
+2. **`::open(path, O_RDWR)` doesn't create a file.** They didn't exist, so every open returned -1 and every count was 0.
+   Creating needs `O_WRONLY | O_CREAT | O_TRUNC`. Without `O_TRUNC`, reopening a longer file would overwrite only its
+   start and keep the old tail.
+3. **No check for -1 in the constructor**, so part e didn't throw, and a log that silently drops everything hid bug 2.
+   Throwing from the constructor is safe: no object exists, so no destructor runs, and nothing was opened to leak.
+4. **No newline**, so the file held `headerlast line`.
+5. **`O_CREAT` without the permissions argument.** `open` is declared `open(const char*, int, ...)`, so the compiler
+   can't require a third argument, but with `O_CREAT` it reads one anyway: garbage. The files got `020`, `0120`,
+   `01120`… `c_old.txt` got `01120` (no read for the owner), so the harness's read-back failed with `EACCES`. Writing
+   had worked, because permissions are checked only when a file is opened, and my fd was handed out by the call that
+   created it. Permissions are 9 switches, `rwx` for owner, group and others, one octal digit each (r 4, w 2, x 1):
+   `0644` is `rw-r--r--`. I used `0666`; the umask (`022`) removes write for group and others, giving the same result.
+
+**Why the reason for Q1 was off.** POSIX didn't force the `int`: the task allowed `fopen`, whose `FILE*` fits
+`unique_ptr<FILE, closer>` directly. With that one member, the compiler generates both moves (`noexcept`, since
+`unique_ptr`'s are), deletes both copies, and closes the file: **none** of the five written by me. That needs no
+declared destructor or copy, which would switch the moves off (`[1]`). My hand-written Rule of 5 is where bug 1 came
+from. An fd class like mine is still the right tool when the API gives an `int` (a socket, say).
+
+**The lesson.** A move-only type is how C++ says "exactly one owner, and it can change hands": the factory returns it,
+the vector stores it, rotation closes the old one, and a copy doesn't compile. The less of that I write by hand, the
+fewer places for a bug like 1 or 5 to hide.
+
 ---
 
 ## 4. Capstone
