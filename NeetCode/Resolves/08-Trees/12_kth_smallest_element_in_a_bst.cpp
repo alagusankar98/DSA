@@ -1,12 +1,13 @@
-const TreeNode* kthSmallestNode(const TreeNode* root, int& k) {
+const TreeNode* kthSmallestHelper(const TreeNode* root, int& k) {
     if(!root) return nullptr;
 
-    if (const TreeNode* smallNode = kthSmallestNode(root->left, k)) return smallNode;
-    if(--k == 0) return root;
+    if(const TreeNode* findNode = kthSmallestHelper(root->left, k); findNode != nullptr) return findNode;
     
-    return kthSmallestNode(root->right, k);
+    if(--k == 0) return root;
+
+    return kthSmallestHelper(root->right, k);
 }
-int kthSmallest(TreeNode* root, int k) {
-    const TreeNode* node = kthSmallestNode(root, k);
-    return node ? node->val : -1;
+int kthSmallest(const TreeNode* root, int k) {
+    const TreeNode* findNode = kthSmallestHelper(root, k);
+    return findNode ? findNode->val : -1;
 }
