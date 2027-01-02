@@ -19,13 +19,13 @@ void permutationHelper(PermutationContext& obj) {
         return;
     }
 
-    for(std::size_t i = 0; i < obj.nums.size(); i++) {
-        if(!obj.seen[i]) {
-            obj.seen[i] = 1;
-            obj.path.push_back(obj.nums[i]);
+    for(std::size_t j = 0; j < obj.nums.size(); j++) {
+        if(!obj.seen[j]) {
+            obj.seen[j] = 1;
+            obj.path.push_back(obj.nums[j]);
             permutationHelper(obj);
             obj.path.pop_back();
-            obj.seen[i] = 0;
+            obj.seen[j] = 0;
         }
     }
 }
@@ -33,12 +33,13 @@ void permutationHelper(PermutationContext& obj) {
 std::vector<std::vector<int>> permute(const std::vector<int>& nums) {
     std::vector<std::vector<int>> resultVector;
     resultVector.reserve(factorial(nums.size()));
+
     std::vector<int> path;
     path.reserve(nums.size());
+    
     std::vector<uint8_t> seen(nums.size(), 0);
+    PermutationContext obj{nums, resultVector, path, seen};
 
-    PermutationContext obj(nums, resultVector, path, seen);
     permutationHelper(obj);
-
     return resultVector;
 }

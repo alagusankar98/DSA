@@ -4,25 +4,27 @@ struct SubsetContext {
     std::vector<int>& path;
 };
 
-void subsetHelper(SubsetContext& obj, std::size_t currentIdx) {
-    if(currentIdx >= obj.nums.size()) {
+void subsetHelper(SubsetContext& obj, std::size_t i) {
+    if(i >= obj.nums.size()) {
         obj.resultVector.push_back(obj.path);
         return;
     }
 
-    const int currentNum = obj.nums[currentIdx];
-    // Take element and move to next idx
-    obj.path.push_back(currentNum);
-    subsetHelper(obj, currentIdx + 1);
+    const int currentNum = obj.nums[i];
 
-    // Skip element, duplicates and move to next idx
+    // Take Branch and move to next element
+    obj.path.push_back(currentNum);
+    subsetHelper(obj, i + 1);
+    
+    // Skip Branch, skip duplicates and move to next element
     obj.path.pop_back();
-    while((currentIdx < obj.nums.size()) && (currentNum == obj.nums[currentIdx])) currentIdx++;
-    subsetHelper(obj, currentIdx);
+    while((i < obj.nums.size()) && (currentNum == obj.nums[i])) i++;
+    subsetHelper(obj, i);
 }
+
 std::vector<std::vector<int>> subsetsWithDup(const std::vector<int>& nums) {
     std::vector<std::vector<int>> resultVector;
-    resultVector.reserve(static_cast<std::size_t>(1) << nums.size()); // Worse case
+    resultVector.reserve(static_cast<std::size_t>(1) << nums.size());
     std::vector<int> path;
     path.reserve(nums.size());
 

@@ -9,14 +9,12 @@ void paranthesisHelper(ParanthesisContext& obj, int open, int close) {
         return;
     }
 
-    // Open bracket
     if(open > 0) {
         obj.path.push_back('(');
         paranthesisHelper(obj, open - 1, close);
         obj.path.pop_back();
     }
 
-    // Close bracket
     if(close > open) {
         obj.path.push_back(')');
         paranthesisHelper(obj, open, close - 1);
@@ -34,7 +32,3 @@ std::vector<std::string> generateParenthesis(int n) {
     paranthesisHelper(obj, n, n);
     return resultVector;
 }
-
-//obj:@0x7ffff5c00160: {resultVector = {"((()))", "(()())", "(())()"}, path = "(())"}
-// open:1
-// close:1

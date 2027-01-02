@@ -1,14 +1,15 @@
-int maxSumHelper(const TreeNode* root, int& maxSum) {
+int maxPathSumHelper(TreeNode* root, int& maxSum) {
     if(!root) return 0;
 
-    int maxLeft = std::max(0, maxSumHelper(root->left, maxSum));
-    int maxRight = std::max(0, maxSumHelper(root->right, maxSum));
-    maxSum = std::max(maxSum, root->val + maxLeft + maxRight);
+    int maxLeft = std::max(0, maxPathSumHelper(root->left, maxSum));
+    int maxRight = std::max(0, maxPathSumHelper(root->right, maxSum));
+    maxSum = std::max(maxSum, (maxLeft + maxRight + root->val));
+
     return root->val + std::max(maxLeft, maxRight);
 }
-int maxPathSum(const TreeNode* root) {
+int maxPathSum(TreeNode* root) {
     if(!root) return 0;
     int maxSum = std::numeric_limits<int>::min();
-    maxSumHelper(root, maxSum);
+    maxPathSumHelper(root, maxSum);
     return maxSum;
 }
