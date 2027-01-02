@@ -2,32 +2,10 @@ struct QueenContext {
     std::vector<std::vector<std::string>>& resultVector;
     std::vector<std::string>& board;
     int n;
+    std::vector<uint8_t>& columnsUsed;
+    std::vector<uint8_t>& leftDiagonalsUsed;
+    std::vector<uint8_t>& rightDiagonalsUsed;
 };
-
-bool checkValidBoard(QueenContext& obj, int queenColIdx) {
-    if(obj.board.empty()) return true;
-    const int rows = static_cast<int>(obj.board.size());
-    const int columns = obj.n;
-
-    // Check Column
-    for(int k = 0; k < rows; k++) {
-        if (obj.board[k][queenColIdx] != '.') return false;
-    }
-
-    // (Up) Check diagonal to left
-    // Approaches [0, 0]
-    for(int rowIdx = (rows - 1), colIdx = (queenColIdx - 1); rowIdx >= 0 && colIdx >= 0; rowIdx--, colIdx--) {
-        if (obj.board[rowIdx][colIdx] != '.') return false;
-    }
-
-    // (Up) Check diagonal to right
-    // Approaches [0, columns - 1]
-    for(int rowIdx = (rows - 1), colIdx = (queenColIdx + 1); rowIdx >= 0 && colIdx < columns; rowIdx--, colIdx++) {
-        if (obj.board[rowIdx][colIdx] != '.') return false;
-    }
-
-    return true;
-}
 
 void queenHelper(QueenContext& obj, int i) {
     if(i >= obj.n) {
@@ -36,23 +14,38 @@ void queenHelper(QueenContext& obj, int i) {
     }
 
     for(int j = 0; j < obj.n; j++) {
-        // Place Queen in (i, j)
-        if(checkValidBoard(obj, j)) {
-            obj.board.emplace_back(obj.n, '.');
+        const int leftDiagonalIdx = (i - j) + (obj.n - 1);
+        const int rightDiagonalIdx = (i + j);
+
+        // Set/Reset column and diagonals
+        auto SetPositionValues = [&](const int val) {
+            obj.columnsUsed[j] = val;
+            obj.leftDiagonalsUsed[leftDiagonalIdx] = val;
+            obj.rightDiagonalsUsed[rightDiagonalIdx] = val;
+        };
+
+        // Place Queen in (i, j) after checking column and diagonals
+        if(!(obj.columnsUsed[j] || obj.leftDiagonalsUsed[leftDiagonalIdx] || obj.rightDiagonalsUsed[rightDiagonalIdx])) {
             obj.board[i][j] = 'Q';
+            SetPositionValues(1);
+
             // Recurse for next row
             queenHelper(obj, i + 1);
-            obj.board.pop_back();
+
+            SetPositionValues(0);
+            obj.board[i][j] = '.';
         }
     }
 }
 
 std::vector<std::vector<std::string>> solveNQueens(int n) {
     std::vector<std::vector<std::string>> resultVector;
-    std::vector<std::string> board;
-    board.reserve(n);
+    std::vector<std::string> board(n, std::string(n, '.'));
+    std::vector<uint8_t> columnsUsed(n, 0);
+    std::vector<uint8_t> leftDiagonalsUsed(2*n - 1, 0);
+    std::vector<uint8_t> rightDiagonalsUsed(2*n - 1, 0);
 
-    QueenContext obj{resultVector, board, n};
+    QueenContext obj{resultVector, board, n, columnsUsed, leftDiagonalsUsed, rightDiagonalsUsed};
     queenHelper(obj, 0);
 
     return resultVector;
