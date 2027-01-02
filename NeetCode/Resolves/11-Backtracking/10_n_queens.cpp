@@ -1,65 +1,58 @@
-bool checkValidBoard(const std::vector<std::string>& board) {
-    const int n = static_cast<int>(board.size());
-    for(int i = 0; i < n; i++) {
-        for(int j = 0; j < n; j++) {
-            if(board[i][j] == '.') continue;
+struct QueenContext {
+    std::vector<std::vector<std::string>>& resultVector;
+    std::vector<std::string>& board;
+    int n;
+};
 
-            // Check row (left and right)
-            for(int k = 0; k < n; k++) {
-                if(j != k && board[i][k] != '.') return false;
-            }
+bool checkValidBoard(QueenContext& obj, int queenColIdx) {
+    if(obj.board.empty()) return true;
+    const int rows = static_cast<int>(obj.board.size());
+    const int columns = obj.n;
 
-            // Check column (up and down)
-            for(int k = 0; k < n; k++) {
-                if(i != k && board[k][j] != '.') return false;
-            }
+    // Check Column
+    for(int k = 0; k < rows; k++) {
+        if (obj.board[k][queenColIdx] != '.') return false;
+    }
 
-            // Check diagonal
-            // Bottom left, Bottom right, Top left, Top right
-            static constexpr std::array<std::pair<int, int>, 4> diagonalArray = {{{1, 1}, {-1, 1}, {1, -1}, {-1, -1}}};
+    // (Up) Check diagonal to left
+    // Approaches [0, 0]
+    for(int rowIdx = (rows - 1), colIdx = (queenColIdx - 1); rowIdx >= 0 && colIdx >= 0; rowIdx--, colIdx--) {
+        if (obj.board[rowIdx][colIdx] != '.') return false;
+    }
 
-            for(const auto& [rowOffset, colOffset] : diagonalArray) {
-                int rowIdx = i;
-                int colIdx = j;
-                while(rowIdx >= 0 && rowIdx < n && colIdx >= 0 && colIdx < n) {
-                    if(i != rowIdx && j != colIdx && board[rowIdx][colIdx] != '.') return false;
-                    rowIdx += rowOffset;
-                    colIdx += colOffset;
-                }
-            }
-        }
+    // (Up) Check diagonal to right
+    // Approaches [0, columns - 1]
+    for(int rowIdx = (rows - 1), colIdx = (queenColIdx + 1); rowIdx >= 0 && colIdx < columns; rowIdx--, colIdx++) {
+        if (obj.board[rowIdx][colIdx] != '.') return false;
     }
 
     return true;
 }
 
-struct QueenContext {
-    std::vector<std::vector<std::string>>& resultVector;
-    std::vector<std::string>& board;
-};
-
-void queenHelper(QueenContext& obj, std::size_t i) {
-    if(i >= obj.board.size()) {
+void queenHelper(QueenContext& obj, int i) {
+    if(i >= obj.n) {
         obj.resultVector.push_back(obj.board);
         return;
     }
 
-    for(std::size_t j = 0; j < obj.board.size(); j++) {
+    for(int j = 0; j < obj.n; j++) {
         // Place Queen in (i, j)
-        obj.board[i][j] = 'Q';
-        if(checkValidBoard(obj.board)) {
+        if(checkValidBoard(obj, j)) {
+            obj.board.emplace_back(obj.n, '.');
+            obj.board[i][j] = 'Q';
             // Recurse for next row
             queenHelper(obj, i + 1);
+            obj.board.pop_back();
         }
-        obj.board[i][j] = '.';
     }
 }
 
 std::vector<std::vector<std::string>> solveNQueens(int n) {
     std::vector<std::vector<std::string>> resultVector;
-    std::vector<std::string> board(n, std::string(n, '.'));
+    std::vector<std::string> board;
+    board.reserve(n);
 
-    QueenContext obj{resultVector, board};
+    QueenContext obj{resultVector, board, n};
     queenHelper(obj, 0);
 
     return resultVector;
